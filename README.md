@@ -1,93 +1,142 @@
-# CE_POD_rotatation
+# CE2025SS_CePod_Team_3 <!-- omit in toc -->
 
+This is the repository of Team 3 of the SS2025 M9 CE-Project 1 and WS2025/2026 M14 CE-Project 2 course.
+This project aims to develop an autonomous hockey game between two robots.
 
+The purpose of this document is to provide an overview of the project and describe the general principles of collaboration within the project.
 
-## Getting started
+## Table of Contents <!-- omit in toc -->
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+- [Introduction](#introduction)
+- [Milestones](#milestones)
+- [Project Team](#project-team)
+- [Way of Working](#way-of-working)
+  - [Tools](#tools)
+  - [Configuration Management](#configuration-management)
+  - [Version Control](#version-control)
+  - [Naming Conventions](#naming-conventions)
+  - [Communication](#communication)
+    - [Regular Meetings](#regular-meetings)
+    - [Discord Developer Group](#discord-developer-group)
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+## Introduction
 
-## Add your files
+The robots use three omnidirectional wheels for movement, which allows them to move in any direction without changing their orientation.
 
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/ee/gitlab-basics/add-file.html#add-a-file-using-the-command-line) or push an existing Git repository with the following command:
+They are equipped with a Raspberry Pi 5, which runs ROS 2 and handles the high-level control of the robots. \
+The Raspberry Pi is connected to a STM32 microcontroller, which performs real-time tasks, such as controlling the motors.
 
+For tracking the robots and the puck, an OptiTrack system is used.
+
+## Milestones
+
+The main goal of this project is to create a fully autonomous hockey game between two robots.
+
+To achieve this goal, the project defines milestones, where each milestone represents a significant step towards reaching the main goal.
+As the project progresses, milestones will be added or updated in accordance with the current project progress.
+
+- [Milestone 1: Initial Setup](docs/milestones/m1_initial_setup.md)
+- [Milestone 2: Basic ROS Integration](docs/milestones/m2_basic_ros_integration.md)
+- [Milestone 3: Basic Tracking](docs/milestones/m3_basic_tracking.md)
+- [Milestone 4: Basic Positioning](docs/milestones/m4_basic_positioning.md)
+- [Milestone 5: Game Logic and Architecture Definition](docs/milestones/m5_game_logic_and_architecture_definition.md)
+
+## Project Team
+
+- Tommy Affeld (595834)
+- Dustin Eikmeier (569494)
+- Ibrahim Khaled (596191)
+- Ruben Kemadjou Nana (581183)
+- Pélagie Christelle Puemo (560318)
+
+## Way of Working
+
+This section describes the way of working within this project.
+Is it imperative that these principles are followed to ensure a well organized and smooth collaboration for optimal project success.
+
+### Tools
+
+The project uses or recommends the following tools for collaboration:
+
+- **HTW GitLab**: Project repository and issue tracking
+- **Visual Studio Code**: Recommended code editor
+  - To install the recommended extensions:
+    - Press `Ctrl + Shift + X` to open the extensions view
+    - Click the filter icon and select "Recommended"
+    - Install all
+- **Markdown**: Documentation format
+  - All project documentation shall be written in Markdown format
+  - Helpful Cheatsheet: [Markdown CheatSheet](https://www.markdownguide.org/cheat-sheet/)
+
+### Configuration Management
+
+Configuration management is handled through the GitLab repository.
+The repository will contain all project documentation, source code, and other artifacts.
+
+The work is organized into **issues**, which are tracked in the GitLab issue tracker.
+Issues are assigned to a team member which is responsible for the timely completion of the task.
+Every task must be documented in an issue.
+No work shall be completed without a tracking issue.
+
+The project **Wiki** is used to document credentials and other possibly fast changing information that is not part of the source code.
+
+### Version Control
+
+The version control system used for the project is **Git**.
+The project repository is hosted on [HTW GitLab](https://gitlab.htw-berlin.de/ce-projects/ce-projects-students/ce2025ss_cepod_team_3).
+
+The repository follows the following branching model to ensure a clean and organized development process:
+
+- **main**: The main branch holds the latest version of the project. The main branch is protected and can only be modified through merge requests. The lifetime of the main branch is infinite.
+- **Feature Branches**: Feature branches are used for development and bug fixes. Each feature branch shall be linked to an issue and branch from the latest version on the main branch. Merge requests are used to merge feature branches into the main branch. After a merge request is completed, the corresponding feature branch will be deleted.
+
+There are branch policies in place to ensure no unintended changes can be made to the main branch:
+
+- Pushing to the main branch is prohibited. All changes to this branch must be made through a merge request.
+- Merge requests must be approved by at least one team member who is not the author.
+- All comment threads and change requests on merge requests must be resolved before the merge request can be completed.
+
+The process of developing a new feature could look like this:
+
+```mermaid
+flowchart TB
+  A --> B
+  B --> C
+  C --> D
+  D --> E
+  E --> F
+  F --> G
+  G -->|Loop until all comments are resolved| F
+  G -->|Everything acceptable| H
+  H --> I
+  subgraph Developer
+    A[Assigned to Issue]
+    B[Create Feature Branch from Issue]
+    C[Implement Feature]
+    D[Push and Create Merge Request]
+    F[Respond to Comments and Update Merge Request]
+    I[Merge into Main Branch]
+  end
+  subgraph Team
+    E[Review Merge Request → Comment and Request Changes]
+    G[Re-review Merge Request → Resolve Comments and Change Requests if acceptable or request further changes]
+    H[Approve Merge Request]
+  end
 ```
-cd existing_repo
-git remote add origin https://gitlab.rz.htw-berlin.de/s0580078/ce_pod_rotatation.git
-git branch -M main
-git push -uf origin main
-```
 
-## Integrate with your tools
+### Naming Conventions
 
-- [ ] [Set up project integrations](https://gitlab.rz.htw-berlin.de/s0580078/ce_pod_rotatation/-/settings/integrations)
+Documentation files shall be named in lowercase with underscores as word separators, e.g. `00_install_ubuntu.md`.
 
-## Collaborate with your team
+### Communication
 
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Set auto-merge](https://docs.gitlab.com/ee/user/project/merge_requests/merge_when_pipeline_succeeds.html)
+#### Regular Meetings
 
-## Test and Deploy
+The team meets each Friday in person at the HTW.
+The attendance is mandatory for all team members.
+The meeting is used to discuss the current project status, plan the next steps, and resolve any issues that may arise.
 
-Use the built-in continuous integration in GitLab.
+#### Discord Developer Group
 
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/index.html)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
-
-***
-
-# Editing this README
-
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+The Discord group is used for short alignment messaging between developers. \
+The response time shall be below 48 h, ideally below 24 h.
