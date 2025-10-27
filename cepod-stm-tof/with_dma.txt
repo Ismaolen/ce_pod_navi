@@ -1,0 +1,9 @@
+[!p[?3;4l[4l>[0m(B[?1h=[H[2J[0m(B[7m[26;1H[K[?12l[?25h[?25l                                                                                                             [?12l[?25h[?12l[?25h[?25lCTRL-A Z for help | 115200 8N1 | NOR | Minicom 2.9 | VT102 | Offline | ttyACM0                               [?12l[?25h[1;1H
+[0m(BWelcome to minicom 2.9
+
+OPTIONS: I18n 
+Port /dev/ttyACM0, 20:18:51
+
+Press CTRL-A Z for help on special keys
+
+[8;45H[?25l+----------------------+[9;45H| Leave without reset? |[10;45H|               No     |[11;45H+----------------------+[10;66H[?25l[10;48H[0m(B[7m   Yes  [?12l[?25h[8;1H[0m(B                                                                    [9;1H                                                                    [10;1H                                                                    [11;1H                                                                    [9;1H[?12l[?25h[?12l[?25h[H[2J[?12l[?25h[?1l>[!p[?3;4l[4l>

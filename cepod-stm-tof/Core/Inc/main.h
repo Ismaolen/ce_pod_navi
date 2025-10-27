@@ -59,9 +59,9 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define S1_INT_Pin GPIO_PIN_13
 #define S1_INT_GPIO_Port GPIOC
+#define S1_INT_EXTI_IRQn EXTI15_10_IRQn
 #define SYNC_IN_Pin GPIO_PIN_0
 #define SYNC_IN_GPIO_Port GPIOA
-#define SYNC_IN_EXTI_IRQn EXTI0_IRQn
 #define S1_LPN_Pin GPIO_PIN_1
 #define S1_LPN_GPIO_Port GPIOA
 #define S1_I2C_RST_Pin GPIO_PIN_2

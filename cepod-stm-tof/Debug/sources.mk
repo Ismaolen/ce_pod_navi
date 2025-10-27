@@ -42,6 +42,7 @@ Core/Src/User \
 Core/Src/Vl53l5cx_driver \
 Core/Src \
 Core/Startup \
+Core/app/Src \
 Drivers/STM32G4xx_HAL_Driver/Src \
 Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Src \
 Middlewares/ST/STM32_USB_Device_Library/Core/Src \
