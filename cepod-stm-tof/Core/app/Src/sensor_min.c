@@ -232,7 +232,7 @@ bool sensor_min_tof_init(void)
     }
 
     /* 4) Frequenz 10 Hz (gültig für 8x8: 1..15 Hz) */
-    rc = vl53l5cx_set_ranging_frequency_hz(&s_state.cfg, (uint8_t)5);
+    rc = vl53l5cx_set_ranging_frequency_hz(&s_state.cfg, (uint8_t)15);
     /*
     smi_dbgf("[tof] set_fps=10Hz rc=%u\r\n", (unsigned)rc);
     */
@@ -701,37 +701,37 @@ static void copy_selected_fields(sensor_min_frame_t *dst,
 
     if ((mask & SENSOR_MIN_F_TARGET_STATUS) != 0u) {
         for (uint16_t i = 0; i < count; ++i) {
-            dst->target_status[i] = (uint8_t)src->target_status[i];
+            dst->target_status[i] = src->target_status[i];
         }
     }
 
     if ((mask & SENSOR_MIN_F_RANGE_SIGMA_MM) != 0u) {
         for (uint16_t i = 0; i < count; ++i) {
-            dst->range_sigma_mm[i] = (uint16_t)src->range_sigma_mm[i];
+            dst->range_sigma_mm[i] = src->range_sigma_mm[i];
         }
     }
 
     if ((mask & SENSOR_MIN_F_SIGNAL_PER_SPAD) != 0u) {
         for (uint16_t i = 0; i < count; ++i) {
-            dst->signal_per_spad[i] = (uint16_t)src->signal_per_spad[i];
+            dst->signal_per_spad[i] = src->signal_per_spad[i];
         }
     }
 
     if ((mask & SENSOR_MIN_F_AMBIENT_PER_SPAD) != 0u) {
         for (uint16_t i = 0; i < count; ++i) {
-            dst->ambient_per_spad[i] = (uint16_t)src->ambient_per_spad[i];
+            dst->ambient_per_spad[i] = src->ambient_per_spad[i];
         }
     }
 
     if ((mask & SENSOR_MIN_F_NB_SPADS_ENABLED) != 0u) {
         for (uint16_t i = 0; i < count; ++i) {
-            dst->nb_spads_enabled[i] = (uint8_t)src->nb_spads_enabled[i];
+            dst->nb_spads_enabled[i] = src->nb_spads_enabled[i];
         }
     }
 
     if ((mask & SENSOR_MIN_F_REFLECTANCE) != 0u) {
         for (uint16_t i = 0; i < count; ++i) {
-            dst->reflectance[i] = (uint8_t)src->reflectance[i];
+            dst->reflectance[i] = src->reflectance[i];
         }
     }
 }

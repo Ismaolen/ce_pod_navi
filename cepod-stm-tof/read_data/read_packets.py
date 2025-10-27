@@ -9,10 +9,10 @@ from statistics import mean
 import serial
 
 # ---- Frame-Layout (muss zu sensor_min_frame_t passen) ----
-HDR_FMT  = "<IhBBI"                         # t_int_us, angle_x100, res_w, res_h, fields_mask
+HDR_FMT  = "<IHBBI"                         # t_int_us, angle_x100, res_w, res_h, fields_mask
 HDR_SIZE = struct.calcsize(HDR_FMT)         # 12
 PAYLOAD_FMT  = "<" + "64h" + "64B" + "64H" + "64I" + "64I" + "64I" + "64B"
-PAYLOAD_SIZE = struct.calcsize(PAYLOAD_FMT) # 704
+PAYLOAD_SIZE = struct.calcsize(PAYLOAD_FMT) # 1152
 FRAME_SIZE   = HDR_SIZE + PAYLOAD_SIZE      # 716
 
 # Masken-Bits wie im Header
