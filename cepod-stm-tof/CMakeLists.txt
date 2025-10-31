@@ -94,8 +94,15 @@ set(BIN_FILE ${PROJECT_BINARY_DIR}/${PROJECT_NAME}.bin)
 add_custom_command(TARGET ${PROJECT_NAME}.elf POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -Oihex $<TARGET_FILE:${PROJECT_NAME}.elf> ${HEX_FILE}
         COMMAND ${CMAKE_OBJCOPY} -Obinary $<TARGET_FILE:${PROJECT_NAME}.elf> ${BIN_FILE}
-        COMMENT "Building ${HEX_FILE}
+        COMMENT "Bui
+        lding ${HEX_FILE}
 Building ${BIN_FILE}")
+
+
+
+
+
+
 
 # Path to STM32_Programmer_CLI can be overridden from CMake cache or CLion settings
 set(STM32_PROGRAMMER_CLI "/opt/stmcubeprogrammer/bin/STM32_Programmer_CLI" CACHE FILEPATH "Path to STM32_Programmer_CLI")
@@ -106,6 +113,7 @@ set(STM32_GNU_TOOLS_BIN
     "/opt/st/stm32cubeide_1.19.0/plugins/com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.13.3.rel1.linux64_1.0.0.202410170706/tools/bin" 
     CACHE PATH "Path to GNU Tools for STM32 bin directory"
 )
+
 # Base PATH to use for the stm target to avoid problematic entries (e.g., Windows/WSL paths with spaces/parentheses)
 # You can override this from the CMake cache if needed.
 set(STM32_BASE_PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" CACHE STRING "Base PATH used by stm target (appended after STM32_GNU_TOOLS_BIN)")
