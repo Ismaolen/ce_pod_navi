@@ -7,6 +7,7 @@
 
 #include "crc.h"
 #include "usbd_cdc_if.h"
+#include "sync_out.h"
 
 // ODOM-Statusbits
 #define ODOM_FLAG_SAFE_MODE  0x01  // Bit0: safe_mode aktiv (Motoren gesperrt)
@@ -144,6 +145,8 @@ void odometry_step_packed(PodDef *pdef)
     int16_t d1 = (int16_t)(cur1 - odolite.last_enc1);
     int16_t d2 = (int16_t)(cur2 - odolite.last_enc2);
     int16_t d3 = (int16_t)(cur3 - odolite.last_enc3);
+	// NEW: SYNC_OUT anstoßen (Scanner = Motor 3 / TIM4)
+	sync_out_on_encoder_delta(d3);
 
     odolite.last_enc1 = cur1;
     odolite.last_enc2 = cur2;
