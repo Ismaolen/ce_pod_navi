@@ -30,6 +30,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "ce_pod.h"
+// #include "sync_out.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -56,6 +57,7 @@ MotorDef motor3;
 
 PodDef pod;
 PodCtrlState pod_ctrl;
+static uint32_t s_start_index_count = 0;   // Startreferenz
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -67,7 +69,7 @@ static void UserDefInit(void);
 
 
 /* NEU: Binär-Odometrie + USB-TX-Service (Hintergrund) */
-void odometry_step_packed(PodDef *pdef);   // kommt aus ce_pod.c
+void odometry_step_packed(PodDef *pdef, int ticks);   // kommt aus ce_pod.c
 void usb_tx_service(void);                  // kommt aus ce_pod.c
 /* USER CODE END PFP */
 
@@ -133,8 +135,58 @@ int main(void)
   MX_TIM8_Init();
   MX_USB_Device_Init();
   MX_CRC_Init();
+  MX_TIM15_Init();
   /* USER CODE BEGIN 2 */
   UserDefInit();
+
+
+  /* --- SYNC_OUT: TIM15 OPM + Encoder-Parametrisierung --- #1# */
+  /*sync_out_cfg_t syncCfg = {
+    .pulse_tim = &htim15, // TIM15 ist bereits per MX_TIM15_Init() initialisiert
+    .pulse_channel = TIM_CHANNEL_1, // wir nutzen CH1
+    .cpr = motor3.enc_steps_per_rotation, // aus deiner Motor-Config
+    .gear_ratio = 1.0f, // ggf. anpassen (Getriebe)
+    .invert = false, // Drehsinn ggf. anpassen
+    .step_pulse_us = SYNC_OUT_STEP_DEFAULT_US, // 30 µs
+    .index_pulse_us = SYNC_OUT_INDEX_DEFAULT_US, // 200 µs
+    .sync_port      = NULL,
+    .sync_pin       = 0
+  };
+
+  sync_out_init(&syncCfg);  // schreibt ARR/CCR vor (kein Start)*/
+
+
+
+
+  /*
+  // >>> NEU: effektive Übersetzung für 1° Roboteryaw
+  const float gear_mech_m3 = 1.0f;       // echte Getriebeübersetzung Motor3→Rad (falls vorhanden anpassen)
+  const float R_mm         = 152.71f;    // dein Roboter-Radius
+  const float r_wheel_mm   = pod.wheel_radius;  // aus PodDef (mm)
+  const float gear_ratio_eff = gear_mech_m3 * (R_mm / r_wheel_mm);
+  */
+
+
+
+
+
+
+  /*
+  sync_out_config_encoder(syncCfg.cpr, syncCfg.gear_ratio, syncCfg.invert);
+
+  // Optional: falls du andere Längen willst, hier setzen:
+  sync_out_set_pulse_us(30, 200);  // kompatibel zu Sensor-MCU (Step ≥20 µs, Index ≥100 µs)
+
+  sync_out_enable(true);   // Modul scharf schalten
+  */
+
+
+
+  /* --- SYNC_OUT: Ende --- */
+
+
+
+
   // Initialisiere den Odometry‐Zeitstempel
   // odo.last_tick_ms = HAL_GetTick();
   BatteryADC_Init();
@@ -153,14 +205,83 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
+  // SYNC_OUT: --- Optionaler Start-Index: Scan beginnt jetzt bei 0° ---
+  /*sync_out_reset_angle();     // Winkel auf 0° setzen
+  sync_out_on_index_exti();   // einen Index-Puls ausgeben*/
+  // ----------------------------------------------------------
+
+
+
   set_motor_speed(&motor1, 0);
   set_motor_speed(&motor2, 0);
-  set_motor_speed(&motor3, 0);
+  set_motor_speed(&motor3, 1);
+
+
 
   uint32_t t = 0;
-  uint32_t tick = 0;
+  int tick = 0;
   uint32_t last_odom_ms = 0;
   const uint32_t ODOM_PERIOD_MS = 5;
+
+
+
+
+
+
+
+
+
+
+
+
+
+  HAL_Delay(4000);
+
+
+
+
+  /*
+  // --- Einmalige Kalibrierung: gear_ratio & invert bestimmen ---
+  int32_t sum_d3 = 0;
+  int32_t last_e3 = (int32_t)TIM4->CNT; // Encoder Motor3
+  const int32_t target_ticks_min = 900; // mind. 1× cpr als Sicherheitsgrenze
+  uint32_t t0 = HAL_GetTick();
+
+  // SYNC_OUT aus, damit nichts pulst
+  sync_out_enable(false);
+
+  // Sehr langsam drehen (z. B. 1 rpm)
+  set_motor_speed(&motor3, 1);
+
+  // ~ eine Teller-Umdrehung sammeln (oder 10–30 s Timeout)
+  while (HAL_GetTick() - t0 < 30000UL) {
+    int32_t e3 = (int32_t)TIM4->CNT;
+    int32_t d3 = e3 - last_e3;
+    last_e3 = e3;
+
+    if (d3 != 0) {
+      sum_d3 += d3;
+    }
+
+    // Abbruchkriterium: genug Ticks gesammelt (mind. 1× cpr) UND
+    // du stoppst manuell, wenn der Teller einmal rum ist.
+    if (abs(sum_d3) >= (target_ticks_min * 2)) { // grob ~2:1 Beispiel
+      break;
+    }
+  }
+
+  // Motor stoppen
+  set_motor_speed(&motor3, 0);
+
+  // Ergebnisse ausgeben
+  printf("[CAL] sum_d3=%ld  cpr=900  gear_ratio≈%.3f  invert_suggestion=%s\r\n",
+           (long)sum_d3,
+           (double)((double)abs(sum_d3) / 900.0),
+           (sum_d3 < 0) ? "true" : "false");*/
+
+
+
+
 
 
 
@@ -173,8 +294,8 @@ int main(void)
     /* USER CODE BEGIN 3 */
 
     t = HAL_GetTick();
-
-
+    /* Standalone-Scan: Heartbeat künstlich „am Leben“ halten */
+    pod_ctrl.last_heartbeat = t;   // Heartbeat künstlich „am Leben“ halten
 
 
     if (t - pod_ctrl.last_heartbeat > HEARTBEAT_MAXTIME) {
@@ -202,6 +323,11 @@ int main(void)
     speed_ctrl_step(&motor2);
     speed_ctrl_step(&motor3);
 
+    /*if(tick % 20000 == 0) {
+      printf("M1: %d, M2: %d, M3: %d\r\n", get_encoder(&motor1), get_encoder(&motor2), get_encoder(&motor3));
+    }*/
+
+
     /*
     if(tick % 100 == 0)
     {
@@ -214,6 +340,7 @@ int main(void)
     */
 
 
+
     process_ctrl_packets(&pod_ctrl, &pod);
 
     /* NEU: alle 10 ms ΔEncoder senden (binary frame, no JSON) */
@@ -224,17 +351,46 @@ int main(void)
       last_odom_ms = t;
     }
 */
-    odometry_step_packed(&pod);
+    odometry_step_packed(&pod, tick);
+    tick++;
 
-      /* NEU: USB-Hintergrundversand (non-blocking) */
+    //if (tick % 50000 == 0) {
+    //  tick = 0;
+    //}
+
+
+    // optional
+    // sync_out_process();
+
+    /*// HIER EINFÜGEN: eine Umdrehung detektieren und anhalten
+    static int armed_stop = 0;
+    sync_out_diag_t d;
+    sync_out_status_get(&d);
+
+    if (s_start_index_count == 0) {
+      // Start-Index als Referenz merken (direkt nach dem Start-Index-Impuls)
+      s_start_index_count = d.index_emitted;
+    } else if (!armed_stop && (d.index_emitted >= s_start_index_count + 1)) {
+      // eine vollständige Umdrehung erreicht → Motor 3 stoppen
+      set_motor_speed(&motor3, 0);
+      armed_stop = 1;
+
+      // Damit endet die Messfahrt wirklich nach 360° und nichts dreht „weiter im Leerlauf“.
+      sync_out_enable(false);  // keine weiteren Pulse mehr erzeugen
+      break;                   // Loop verlassen → genau eine Umdrehung
+    }*/
+
+      /*/* NEU: USB-Hintergrundversand (non-blocking) #1#
       usb_tx_service();
 
 
-    /* 10-ms-Takt einhalten – im Wait noch mal TX pumpen */
+    //10-ms-Takt einhalten – im Wait noch mal TX pumpen #2#
     while (HAL_GetTick() - t < 10) {
       usb_tx_service();      // Puffer leeren, falls USB beschäftigt
-    }
-    tick++;
+    }*/
+
+
+    ///tick++;
   }
   /* USER CODE END 3 */
 }
@@ -348,8 +504,7 @@ void Error_Handler(void)
   }
   /* USER CODE END Error_Handler_Debug */
 }
-
-#ifdef  USE_FULL_ASSERT
+#ifdef USE_FULL_ASSERT
 /**
   * @brief  Reports the name of the source file and the source line number
   *         where the assert_param error has occurred.

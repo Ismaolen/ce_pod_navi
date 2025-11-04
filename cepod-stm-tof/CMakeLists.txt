@@ -50,34 +50,34 @@ else ()
 endif ()
 
 include_directories(
-    ${CMAKE_SOURCE_DIR}/Core/Inc
-    ${CMAKE_SOURCE_DIR}/Core/app/Inc
-    ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Include
-    ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32G4xx/Include
-    ${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Inc
-    ${CMAKE_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library/Core/Inc
-    ${CMAKE_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc
-    ${CMAKE_SOURCE_DIR}/USB_Device/App
-    ${CMAKE_SOURCE_DIR}/USB_Device/Target
-    ${CMAKE_SOURCE_DIR}/Core/Inc/Vl53lcx_driver
+        ${CMAKE_SOURCE_DIR}/Core/Inc
+        ${CMAKE_SOURCE_DIR}/Core/app/Inc
+        ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Include
+        ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32G4xx/Include
+        ${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Inc
+        ${CMAKE_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library/Core/Inc
+        ${CMAKE_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc
+        ${CMAKE_SOURCE_DIR}/USB_Device/App
+        ${CMAKE_SOURCE_DIR}/USB_Device/Target
+        ${CMAKE_SOURCE_DIR}/Core/Inc/Vl53lcx_driver
 )
 
 add_definitions(
-    -DUSE_HAL_DRIVER
-    -DSTM32G474xx
+        -DUSE_HAL_DRIVER
+        -DSTM32G474xx
 )
 
 file(GLOB_RECURSE SOURCES
-    ${CMAKE_SOURCE_DIR}/Core/Src/*.c
-    ${CMAKE_SOURCE_DIR}/Core/app/Src/*.c
-    ${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Src/*.c
-    ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32G4xx/Source/Templates/*.c
-    ${CMAKE_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library/Core/Src/*.c
-    ${CMAKE_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Src/*.c
-    ${CMAKE_SOURCE_DIR}/USB_Device/App/*.c
-    ${CMAKE_SOURCE_DIR}/USB_Device/Target/*.c
-    ${CMAKE_SOURCE_DIR}/Core/Src/Vl53l5cx_driver/*.c
-    ${CMAKE_SOURCE_DIR}/Core/Startup/*.s
+        ${CMAKE_SOURCE_DIR}/Core/Src/*.c
+        ${CMAKE_SOURCE_DIR}/Core/app/Src/*.c
+        ${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Src/*.c
+        ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32G4xx/Source/Templates/*.c
+        ${CMAKE_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library/Core/Src/*.c
+        ${CMAKE_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Src/*.c
+        ${CMAKE_SOURCE_DIR}/USB_Device/App/*.c
+        ${CMAKE_SOURCE_DIR}/USB_Device/Target/*.c
+        ${CMAKE_SOURCE_DIR}/Core/Src/Vl53l5cx_driver/*.c
+        ${CMAKE_SOURCE_DIR}/Core/Startup/*.s
 )
 
 set(LINKER_SCRIPT ${CMAKE_SOURCE_DIR}/STM32G474CEUX_FLASH.ld)
@@ -94,8 +94,7 @@ set(BIN_FILE ${PROJECT_BINARY_DIR}/${PROJECT_NAME}.bin)
 add_custom_command(TARGET ${PROJECT_NAME}.elf POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -Oihex $<TARGET_FILE:${PROJECT_NAME}.elf> ${HEX_FILE}
         COMMAND ${CMAKE_OBJCOPY} -Obinary $<TARGET_FILE:${PROJECT_NAME}.elf> ${BIN_FILE}
-        COMMENT "Bui
-        lding ${HEX_FILE}
+        COMMENT "Building ${HEX_FILE}
 Building ${BIN_FILE}")
 
 
@@ -109,36 +108,37 @@ set(STM32_PROGRAMMER_CLI "/opt/stmcubeprogrammer/bin/STM32_Programmer_CLI" CACHE
 
 # Path to GNU Tools for STM32 bin directory (so arm-none-eabi-* are on PATH)
 # Adjustable from CMake cache or CLion settings to match your installation
-set(STM32_GNU_TOOLS_BIN 
-    "/opt/st/stm32cubeide_1.19.0/plugins/com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.13.3.rel1.linux64_1.0.0.202410170706/tools/bin" 
-    CACHE PATH "Path to GNU Tools for STM32 bin directory"
+set(STM32_GNU_TOOLS_BIN
+        "/opt/st/stm32cubeide_1.19.0/plugins/com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.13.3.rel1.linux64_1.0.0.202410170706/tools/bin"
+        CACHE PATH "Path to GNU Tools for STM32 bin directory"
 )
 
 # Base PATH to use for the stm target to avoid problematic entries (e.g., Windows/WSL paths with spaces/parentheses)
 # You can override this from the CMake cache if needed.
 set(STM32_BASE_PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" CACHE STRING "Base PATH used by stm target (appended after STM32_GNU_TOOLS_BIN)")
 
+
 # Custom target to clean, build and then flash the generated .bin to the MCU using the CMake build
 add_custom_target(flash
-    COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target clean
-    COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${PROJECT_NAME}.elf
-    COMMAND ${STM32_PROGRAMMER_CLI} --connect port=USB1 --download ${BIN_FILE} 0x08000000 -v --start
-    COMMENT "Clean, build and flash ${PROJECT_NAME} (.bin) to STM32 at 0x08000000"
-    USES_TERMINAL
+        COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target clean
+        COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${PROJECT_NAME}.elf
+        COMMAND ${STM32_PROGRAMMER_CLI} --connect port=USB1 --download ${BIN_FILE} 0x08000000 -v --start
+        COMMENT "Clean, build and flash ${PROJECT_NAME} (.bin) to STM32 at 0x08000000"
+        USES_TERMINAL
 )
 
 # Custom target 'stm': build via STM32CubeIDE-generated makefile, then flash.
 # It ensures the GNU Tools for STM32 are available on PATH, performs a clean, builds,
 # converts the resulting ELF to the CMake binary (.bin) path, and flashes it.
 add_custom_target(stm
-    COMMAND ${CMAKE_COMMAND} -E env "PATH=${STM32_GNU_TOOLS_BIN}:${STM32_BASE_PATH}" make -C ${CMAKE_SOURCE_DIR}/Debug -f makefile clean -j 20
-    COMMAND ${CMAKE_COMMAND} -E env "PATH=${STM32_GNU_TOOLS_BIN}:${STM32_BASE_PATH}" make -C ${CMAKE_SOURCE_DIR}/Debug -f makefile all -j 20
-    # Ensure output dir exists and convert ELF from Debug/ to the expected CMake BIN_FILE path
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${PROJECT_BINARY_DIR}
-    COMMAND ${CMAKE_COMMAND} -E env "PATH=${STM32_GNU_TOOLS_BIN}:${STM32_BASE_PATH}" ${CMAKE_OBJCOPY} -Obinary ${CMAKE_SOURCE_DIR}/Debug/${PROJECT_NAME}.elf ${BIN_FILE}
-    COMMAND ${STM32_PROGRAMMER_CLI} --connect port=USB1 --download ${BIN_FILE} 0x08000000 -v --start
-    COMMENT "Build via Debug/makefile and flash ${PROJECT_NAME} (.bin) to STM32 at 0x08000000"
-    USES_TERMINAL
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${STM32_GNU_TOOLS_BIN}:${STM32_BASE_PATH}" make -C ${CMAKE_SOURCE_DIR}/Debug -f makefile clean -j 20
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${STM32_GNU_TOOLS_BIN}:${STM32_BASE_PATH}" make -C ${CMAKE_SOURCE_DIR}/Debug -f makefile all -j 20
+        # Ensure output dir exists and convert ELF from Debug/ to the expected CMake BIN_FILE path
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${PROJECT_BINARY_DIR}
+        COMMAND ${CMAKE_COMMAND} -E env "PATH=${STM32_GNU_TOOLS_BIN}:${STM32_BASE_PATH}" ${CMAKE_OBJCOPY} -Obinary ${CMAKE_SOURCE_DIR}/Debug/${PROJECT_NAME}.elf ${BIN_FILE}
+        COMMAND ${STM32_PROGRAMMER_CLI} --connect port=USB1 --download ${BIN_FILE} 0x08000000 -v --start
+        COMMENT "Build via Debug/makefile and flash ${PROJECT_NAME} (.bin) to STM32 at 0x08000000"
+        USES_TERMINAL
 )
 
 

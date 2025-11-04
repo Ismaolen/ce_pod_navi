@@ -66,6 +66,25 @@ typedef struct
 } sensor_min_module_t;
 
 static sensor_min_module_t s_state;
+static volatile uint32_t s_sync_epoch_us = 0;  /* absoluter Startzeitpunkt des aktuellen Pulses (µs) */
+
+
+
+/* ToF-Start wird aus dem IRQ nur angefordert, im Main-Kontext ausgeführt */
+static volatile uint8_t s_start_req = 0u;
+
+/* ---- DEBUG FILTERS ---- */
+#ifndef SENSOR_MIN_LOG_INDEX
+#define SENSOR_MIN_LOG_INDEX          1   /* 1 = INDEX loggen */
+#endif
+#ifndef SENSOR_MIN_LOG_STEP
+#define SENSOR_MIN_LOG_STEP           0   /* 0 = STEP standardmäßig aus */
+#endif
+#ifndef SENSOR_MIN_LOG_STEP_EVERY_DEG
+#define SENSOR_MIN_LOG_STEP_EVERY_DEG 10  /* STEP nur alle 10° loggen; 0 => jedes STEP-Event */
+#endif
+
+
 
 /* Vollständige Feldmaske aller unterstützten Ausgaben */
 #define SENSOR_MIN_FIELDS_ALL ( \
@@ -165,13 +184,23 @@ bool sensor_min_tof_init(void)
         sensor_min_error_set(SENSOR_MIN_ERR_CONFIG);
         return false;
     }
-    /* Wenn bereits konfiguriert, als Erfolg betrachten. */
+    /*/* Wenn bereits konfiguriert, als Erfolg betrachten. #1#
     if (s_state.state == SENSOR_MIN_STATE_CONFIG) {
         /*
         smi_dbgf("[tof] already configured → OK\r\n");
-        */
+        #1#
+        return true;
+    }*/
+
+    /* Bereits vorbereitet? (konfiguriert, aber evtl. noch nicht gestartet) */
+    if (s_state.state == SENSOR_MIN_STATE_INIT || s_state.state == SENSOR_MIN_STATE_CONFIG) {
+        /*smi_dbgf("[tof] already configured → OK\r\n");*/
         return true;
     }
+
+
+
+
 
     /* Adresse für die ULD setzen. */
     s_state.cfg.platform.address = VL53L5CX_DEFAULT_I2C_ADDRESS;
@@ -232,7 +261,7 @@ bool sensor_min_tof_init(void)
     }
 
     /* 4) Frequenz 10 Hz (gültig für 8x8: 1..15 Hz) */
-    rc = vl53l5cx_set_ranging_frequency_hz(&s_state.cfg, (uint8_t)15);
+    rc = vl53l5cx_set_ranging_frequency_hz(&s_state.cfg, (uint8_t)10);
     /*
     smi_dbgf("[tof] set_fps=10Hz rc=%u\r\n", (unsigned)rc);
     */
@@ -248,23 +277,29 @@ bool sensor_min_tof_init(void)
     */
 
     /* 6) Start */
-    rc = vl53l5cx_start_ranging(&s_state.cfg);
+    /*rc = vl53l5cx_start_ranging(&s_state.cfg);
     /*
     smi_dbgf("[tof] start_ranging rc=%u\r\n", (unsigned)rc);
-    */
+    #1#
     if (rc != 0u) {
         sensor_min_error_set(SENSOR_MIN_ERR_ULD);
         return false;
-    }
+    }*/
 
-    /* Noch kein TIM/EXTI-Enable – das passiert später.
-       State → CONFIG (Sensor streamt; Framework noch nicht in RUN). */
+    /*/* Noch kein TIM/EXTI-Enable – das passiert später.
+       State → CONFIG (Sensor streamt; Framework noch nicht in RUN). #1#
     s_state.state    = SENSOR_MIN_STATE_CONFIG;
+    s_state.last_err = SENSOR_MIN_ERR_NONE;*/
+
+    /* Gating: noch NICHT starten. Wir bleiben in INIT und starten erst auf INDEX-Puls. */
+    s_state.state    = SENSOR_MIN_STATE_INIT;
     s_state.last_err = SENSOR_MIN_ERR_NONE;
 
+
+    /*
     uint8_t res = 0u;
     (void)vl53l5cx_get_resolution(&s_state.cfg, &res);
-    /*
+
     smi_dbgf("[tof] ready: state=CONFIG, res=%u, fps=10\r\n", (unsigned)res);
     */
     return true;
@@ -448,7 +483,7 @@ bool sensor_min_try_recover(void)
 
 /* --- neue Modulvariablen (interrupt-sicher, ohne DMA) ---------------------- */
 static volatile uint32_t s_sync_t_rise_us = 0u;     /* letzte Rising-Zeit */
-static volatile uint16_t s_angle_deg_x100 = 0u;      /* aktueller Winkel in x100 */
+static volatile int16_t s_angle_deg_x100 = 0u;      /* aktueller Winkel in x100 */
 
 static volatile uint16_t s_sync_w = 0u;             /* Write-Index (ISR)  */
 static volatile uint16_t s_sync_r = 0u;             /* Read-Index (Main)  */
@@ -482,28 +517,48 @@ static inline void sync_ring_push(const sensor_min_sync_t *e)
 /* --- IRQ-Brücken ----------------------------------------------------------- */
 void sensor_min_on_sync_rise(uint32_t t_rise_us)
 {
+
+    /* absolute Epoche in µs merken (1 ms Auflösung reicht) */
+    s_sync_epoch_us = HAL_GetTick() * 1000u;
+
     s_sync_t_rise_us = t_rise_us;
 }
 
 void sensor_min_on_sync_fall(uint32_t t_fall_us)
 {
     /* wrap-safe Differenz in µs */
+    /*
     uint32_t dt = (uint32_t)(t_fall_us - s_sync_t_rise_us);
+    */
+
+
+
+    uint32_t dt = (uint32_t)(t_fall_us);
 
     if (dt >= (uint32_t)SENSOR_MIN_SYNC_LONG_US) {
         /* INDEX → 0° */
         s_angle_deg_x100 = 0;
+        /* ToF erst ab erstem Index starten: Start im Main-Kontext anfordern */
+        if (s_state.state == SENSOR_MIN_STATE_INIT) {
+            s_start_req = 1u;
+        }
+
         sensor_min_sync_t e;
-        e.t_sync_us        = t_fall_us;
+        uint32_t t_abs_us = s_sync_epoch_us + dt;   /* Fall-Zeitpunkt absolut */
+        e.t_sync_us        = t_abs_us;
         e.angle_deg_x100   = s_angle_deg_x100;
         e.kind             = SENSOR_MIN_SYNC_KIND_INDEX;
+#if SENSOR_MIN_LOG_INDEX
+       // smi_dbgf("[SYNC] INDEX dt=%luus angle=%d\r\n",(unsigned long)dt, (int)s_angle_deg_x100);
+#endif
         sync_ring_push(&e);
     } else if (dt >= (uint32_t)SENSOR_MIN_SYNC_SHORT_US) {
         /* STEP → +1° */
-        s_angle_deg_x100 = (uint16_t)(s_angle_deg_x100 + k_step_deg_x100);
+        s_angle_deg_x100 = (int16_t)(s_angle_deg_x100 + k_step_deg_x100);
         angle_wrap();
         sensor_min_sync_t e;
-        e.t_sync_us        = t_fall_us;
+        uint32_t t_abs_us = s_sync_epoch_us + dt;   /* Fall-Zeitpunkt absolut */
+        e.t_sync_us        = t_abs_us;
         e.angle_deg_x100   = s_angle_deg_x100;
         e.kind             = SENSOR_MIN_SYNC_KIND_STEP;
         sync_ring_push(&e);
@@ -743,6 +798,25 @@ void sensor_min_process(void)
     if (s_state.state == SENSOR_MIN_STATE_ERROR) {
         return;
     }
+
+
+    /* Deferred-Start: Wenn noch in INIT und Start angefordert, jetzt starten */
+    if (s_state.state == SENSOR_MIN_STATE_INIT) {
+        if (s_start_req != 0u) {
+            uint8_t rc = vl53l5cx_start_ranging(&s_state.cfg);
+            if (rc == 0u) {
+                s_state.state    = SENSOR_MIN_STATE_CONFIG;
+                s_state.last_err = SENSOR_MIN_ERR_NONE;
+            } else {
+                sensor_min_error_set(SENSOR_MIN_ERR_ULD);
+            }
+            s_start_req = 0u;
+        }
+        /* In INIT noch keine Frames verarbeiten */
+        return;
+    }
+
+
     /* Erwartet: CONFIG (ULD läuft), RUN wäre ebenfalls ok */
     if (s_state.state != SENSOR_MIN_STATE_CONFIG && s_state.state != SENSOR_MIN_STATE_RUN) {
         return;
@@ -838,15 +912,38 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 
     /* CH1 (Rising, Direct TI1) → CCR1 */
     if (htim->Channel == HAL_TIM_ACTIVE_CHANNEL_1) {
+        // smi_dbg_raw("HAL_TIM_ACTIVE_CHANNEL_1\n\r");
+
         uint32_t t_rise = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1);
+
+        /*
+        if (t_rise > 2000u || t_rise == 0u) {
+            return;
+        }
+        */
+
+
+        smi_dbgf("[C1] %lu\n\n\r", (unsigned long)t_rise);
         sensor_min_on_sync_rise(t_rise);
         return;
     }
 
     /* CH2 (Falling, Indirect TI1) → CCR2 */
     if (htim->Channel == HAL_TIM_ACTIVE_CHANNEL_2) {
-        uint32_t t_fall = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_2);
-        sensor_min_on_sync_fall(t_fall);
+        // smi_dbg_raw("HAL_TIM_ACTIVE_CHANNEL_2\n\r");
+        uint32_t width_us  = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_2);
+
+
+        /*
+        if (width_us > 2000u || width_us == 0u) {
+            return;
+        }
+        */
+
+
+        smi_dbgf("[C2] %lu\n\r", (unsigned long)width_us);
+        sensor_min_on_sync_fall(width_us );
+
         return;
     }
 
@@ -858,9 +955,10 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
     /* ToF-INT liegt auf PC13 laut .ioc */
     if (GPIO_Pin == S1_INT_Pin) {
         /* TIM2 zählt in 1 µs; Zeitstempel aus Counter lesen */
-        uint32_t t_int_us = __HAL_TIM_GET_COUNTER(&htim2);
+        //uint32_t t_int_us = __HAL_TIM_GET_COUNTER(&htim2);
         /*smi_dbg_raw("HAL_GPIO_EXTI_Callback\n\r");*/
-
+        uint32_t t_int_us = HAL_GetTick() * 1000u;
         sensor_min_on_tof_int(t_int_us);
+        // sensor_min_on_tof_int(t_int_us);
     }
 }
