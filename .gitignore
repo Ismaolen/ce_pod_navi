@@ -1,1 +1,9 @@
 .metadata/
+
+
+*.cyclo
+*.o
+*.su
+*.elf
+*.list
+*.map
