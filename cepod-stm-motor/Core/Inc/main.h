@@ -63,8 +63,6 @@ void USB_CDC_RxHandler(uint8_t*, uint32_t);
 #define BatVolt_GPIO_Port GPIOA
 #define Enc1B_Pin GPIO_PIN_1
 #define Enc1B_GPIO_Port GPIOA
-#define SYNC_OUT_Pin GPIO_PIN_2
-#define SYNC_OUT_GPIO_Port GPIOA
 #define Enc2B_Pin GPIO_PIN_4
 #define Enc2B_GPIO_Port GPIOA
 #define Enc1A_Pin GPIO_PIN_5

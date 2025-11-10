@@ -7,7 +7,7 @@
 
 #include <tim.h>
 
-#include "crc.h"
+/*#include "crc.h"*/
 #include "usbd_cdc_if.h"
 #include "sync_out.h"
 
@@ -42,11 +42,11 @@ static uint16_t g_seq = 0;
 
 
 
-static inline uint16_t crc16_hw_ccitt(const void *buf, uint32_t len_bytes)
+/*static inline uint16_t crc16_hw_ccitt(const void *buf, uint32_t len_bytes)
 {
     uint32_t crc = HAL_CRC_Calculate(&hcrc, (uint32_t*)buf, len_bytes);
     return (uint16_t)crc;
-}
+}*/
 
 
 
@@ -67,6 +67,19 @@ static uint16_t crc16_ccitt(const uint8_t *data, uint16_t len)
     return crc;
 }
 */
+
+
+
+
+
+
+
+
+
+
+
+
+/*
 // in main-loop zyklisch aufrufen [de: Hintergrund-TX bedienen]
 void usb_tx_service(void)
 {
@@ -77,6 +90,12 @@ void usb_tx_service(void)
         g_tx.tail = next_tail;
     }
 }
+*/
+
+
+
+
+
 
 // Frame in Ringpuffer schieben
 /*
@@ -91,7 +110,7 @@ static inline void tx_enqueue(const OdomFrame *f)
     g_tx.head = next_head;
 }
 */
-static inline void tx_enqueue_build(uint16_t dt_ms, int16_t d1, int16_t d2, int16_t d3, uint8_t flags) {
+/*static inline void tx_enqueue_build(uint16_t dt_ms, int16_t d1, int16_t d2, int16_t d3, uint8_t flags) {
     uint8_t next_head = (uint8_t)((g_tx.head + 1) % TX_RING_CAP);
     if (next_head == g_tx.tail) { // voll → ältestes verwerfen
         g_tx.tail = (uint8_t)((g_tx.tail + 1) % TX_RING_CAP);
@@ -105,7 +124,7 @@ static inline void tx_enqueue_build(uint16_t dt_ms, int16_t d1, int16_t d2, int1
     f->crc16  = 0;
     f->crc16  = crc16_hw_ccitt((const uint8_t*)f, (uint16_t)(sizeof(OdomFrame)-2));
     g_tx.head = next_head;
-}
+}*/
 
 // ====== Encoder-Abfrage (de: deine vorhandene Funktion verwenden) ======
 // extern uint16_t get_encoder(MotorDef *m);
@@ -150,134 +169,17 @@ void odometry_step_packed(PodDef *pdef, int ticks)
 
 	// NEW: SYNC_OUT anstoßen (Scanner = Motor 3 / TIM4)
 	// Nur melden, wenn tatsächlich Ticks angefallen sind
-	if (d3 != 0) {
-	// sync_out_on_encoder_delta(d3);
+	/*if (d3 != 0) {
 
-
-
-		/*
-		// Beispiel: 30 µs Schrittpuls auf TIM15_CH1
-		__HAL_TIM_DISABLE(&htim15);                       // 1) sicher anhalten
-		__HAL_TIM_SET_COUNTER(&htim15, 0);                // 2) sauber bei 0
-		__HAL_TIM_SET_AUTORELOAD(&htim15, 30 + 1);        // 3) ARR = Breite+1 (1 µs Takt)
-		__HAL_TIM_SET_COMPARE(&htim15, TIM_CHANNEL_1, 30);// 4) CCR1 = Breite
-		// __HAL_TIM_GENERATE_EVENT(&htim15, TIM_EVENTSOURCE_UPDATE); // 5) Preload -> Shadow laden (WICHTIG!)
-		__HAL_TIM_MOE_ENABLE(&htim15);                    // 6) Advanced-Timer-Ausgang scharf
-		HAL_TIM_PWM_Start(&htim15, TIM_CHANNEL_1);        // Start: OPM feuert genau 1 Puls
-		*/
-
-
-
-
-		/*
-		// === 30 µs Puls auf TIM15_CH1 (1 MHz Grundtakt) ===
-		TIM15->CR1 &= ~TIM_CR1_CEN;   // Timer sicher anhalten
-		TIM15->CNT  = 0;              // sauber ab 0
-		TIM15->ARR  = 200 + 1;         // ARR = Breite+1 (Preload -> Shadow bei UG)
-		TIM15->CCR1 = 200;             // CCR1 = Breite (Preload)
-		TIM15->EGR  = TIM_EGR_UG;     // *** WICHTIG: Update-Event -> Preload nach Active ***
-		TIM15->BDTR |= TIM_BDTR_MOE;  // Main Output Enable (Advanced Timer)
-		TIM15->CCER |= TIM_CCER_CC1E; // Kanal einschalten (falls nicht schon via Cube)
-		TIM15->CR1  |= TIM_CR1_CEN;   // Start -> OPM feuert genau 1 Puls
-		HAL_Delay(1000);
-		*/
-
-
-
-		// === EIN Puls (z.B. 200 µs) auf TIM15_CH1, dann sofort stumm ===
-		// Voraussetzung: MX_TIM15_Init() war aufgerufen (PWM1 + One-Pulse/Single, PSC=169 → 1 MHz)
+	/*
 	if (ticks % 12189 == 0) {
 		printf("odometry_step_packed senden(1000): \td3=%i\ttick=%i\r\n", d3, ticks);
-
-
-
-
-		/*
-		// === 30 µs Puls auf TIM15_CH1 (1 MHz Grundtakt) ===
-		TIM15->CR1 &= ~TIM_CR1_CEN;   // Timer sicher anhalten
-		TIM15->CNT  = 0;              // sauber ab 0
-		TIM15->ARR  = 80 + 1;         // ARR = Breite+1 (Preload -> Shadow bei UG)
-		TIM15->CCR1 = 80;             // CCR1 = Breite (Preload)
-		TIM15->EGR  = TIM_EGR_UG;     // *** WICHTIG: Update-Event -> Preload nach Active ***
-		TIM15->BDTR |= TIM_BDTR_MOE;  // Main Output Enable (Advanced Timer)
-		TIM15->CCER |= TIM_CCER_CC1E; // Kanal einschalten (falls nicht schon via Cube)
-		TIM15->CR1  |= TIM_CR1_CEN;   // Start -> OPM feuert genau 1 Puls
-		*/
-
-
-
-
-
-
-		//// 1) Pulse vorbereiten
-		TIM15->CR1  &= ~TIM_CR1_CEN;      // Timer sicher anhalten
-		TIM15->CNT   = 0;
-		TIM15->ARR   = 1000 + 1;           // ARR = Breite+1 bei 1 MHz
-		TIM15->CCR1  = 1000;               // CCR1 = Breite
-		TIM15->EGR   = TIM_EGR_UG;        // *** Update-Event: Preload -> Active ***
-
-		//// 2) Ausgang freigeben & EINMAL starten (One-Pulse)
-		TIM15->BDTR |= TIM_BDTR_MOE;      // Main Output Enable (Advanced-Timer)
-		TIM15->CCER |= TIM_CCER_CC1E;     // CH1 einschalten (falls nicht schon an)
-		TIM15->CR1  |= TIM_CR1_CEN;       // Start → OPM feuert GENAU einen Puls
-
-		//// 3) Auf Ende des One-Pulse warten (CEN wird von HW wieder 0)
-		while (TIM15->CR1 & TIM_CR1_CEN) {
-		// warten bis Puls fertig
-		}
-
-		/// 4) Leitung sofort „hard mute“
-		TIM15->CCER &= ~TIM_CCER_CC1E;    // Kanal aus
-		TIM15->BDTR &= ~TIM_BDTR_MOE;     // MOE aus → Ausgänge tristate
-
-
-
-
-	}
-
-		if (ticks % 8326 == 0) {
+}
+	if (ticks % 8326 == 0) {
 			printf("odometry_step_packed senden(600): \td3=%i\ttick=%i\r\n", d3, ticks);
+	}#1#
 
-
-			/*
-			// === 30 µs Puls auf TIM15_CH1 (1 MHz Grundtakt) ===
-			TIM15->CR1 &= ~TIM_CR1_CEN;   // Timer sicher anhalten
-			TIM15->CNT  = 0;              // sauber ab 0
-			TIM15->ARR  = 50 + 1;         // ARR = Breite+1 (Preload -> Shadow bei UG)
-			TIM15->CCR1 = 50;             // CCR1 = Breite (Preload)
-			TIM15->EGR  = TIM_EGR_UG;     // *** WICHTIG: Update-Event -> Preload nach Active ***
-			TIM15->BDTR |= TIM_BDTR_MOE;  // Main Output Enable (Advanced Timer)
-			TIM15->CCER |= TIM_CCER_CC1E; // Kanal einschalten (falls nicht schon via Cube)
-			TIM15->CR1  |= TIM_CR1_CEN;   // Start -> OPM feuert genau 1 Puls
-			*/
-
-
-			//// 1) Pulse vorbereiten
-			TIM15->CR1  &= ~TIM_CR1_CEN;      // Timer sicher anhalten
-			TIM15->CNT   = 0;
-			TIM15->ARR   = 600 + 1;           // ARR = Breite+1 bei 1 MHz
-			TIM15->CCR1  = 600;               // CCR1 = Breite
-			TIM15->EGR   = TIM_EGR_UG;        // *** Update-Event: Preload -> Active ***
-
-			//// 2) Ausgang freigeben & EINMAL starten (One-Pulse)
-			TIM15->BDTR |= TIM_BDTR_MOE;      // Main Output Enable (Advanced-Timer)
-			TIM15->CCER |= TIM_CCER_CC1E;     // CH1 einschalten (falls nicht schon an)
-			TIM15->CR1  |= TIM_CR1_CEN;       // Start → OPM feuert GENAU einen Puls
-
-			//// 3) Auf Ende des One-Pulse warten (CEN wird von HW wieder 0)
-			while (TIM15->CR1 & TIM_CR1_CEN) { /* warten bis Puls fertig */ }
-
-			//// 4) Leitung sofort „hard mute“
-			TIM15->CCER &= ~TIM_CCER_CC1E;    // Kanal aus
-			TIM15->BDTR &= ~TIM_BDTR_MOE;     // MOE aus → Ausgänge tristate
-			// Optional: Pin kurzfristig als GPIO-Output Low umschalten, wenn du absolute Ruhe willst
-
-
-
-
-		}
-
-	}
+	}*/
     odolite.last_enc1 = cur1;
     odolite.last_enc2 = cur2;
     odolite.last_enc3 = cur3;
@@ -300,7 +202,7 @@ void odometry_step_packed(PodDef *pdef, int ticks)
 		pdef->m1->speed_ctrl && pdef->m2->speed_ctrl && pdef->m3->speed_ctrl) {
 		flags |= ODOM_FLAG_ARMED;
 		}
-	tx_enqueue_build(dt_ms, d1, d2, d3, flags);
+	/*tx_enqueue_build(dt_ms, d1, d2, d3, flags);*/
 	/*
 	uint8_t flags = 0;
 	if (pdef->safe_mode) flags |= ODOM_FLAG_SAFE_MODE;
@@ -683,7 +585,11 @@ void speed_ctrl_step1(MotorDef *mdef)
 uint16_t get_encoder(MotorDef *mdef)
 {
 
+
 	return *(mdef->encoder);
+
+
+
 }
 
 void reset_encoder(MotorDef *mdef)
@@ -831,9 +737,9 @@ MotorDef get_motor_def(void) {
 	result.speed_ctrl   = false;
 	result.speed_target = 0;
 	result.cur_speed	= 0;
-	// result.speed_ramp   = 15; // User changes
+	result.speed_ramp   = 15; // User changes
 	// result.speed_ramp   = 60; // User changes
-	result.speed_ramp   = 2; // User changes
+	// result.speed_ramp   = 2; // User changes
 
 	result.last_enc	 = 0;
 	result.last_time	= 0;
@@ -842,13 +748,16 @@ MotorDef get_motor_def(void) {
 	result.last_spd_ctrl_err = 0;
 	result.spd_ctrl_err_sum  = 0.0;
 
-	/*result.k_p = 7.0;
+	result.k_p = 7.0;
 	result.k_i = 0.02;
-	result.k_d = 375;*/
+	result.k_d = 375;
 	// user changes: Das dämpft Peaks bei jedem einzelnen Encoder-Tick (kleines Messfenster).
+
+	/*
 	result.k_p = 5.0;   // vorher 7.0
 	result.k_i = 0.02;  // ok für langsames Nachregeln
 	result.k_d = 250;   // vorher 375
+	*/
 
 	return result;
 }

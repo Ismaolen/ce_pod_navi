@@ -24,7 +24,7 @@ set(CMAKE_C_STANDARD 11)
 #add_link_options(-mfloat-abi=hard -mfpu=fpv4-sp-d16)
 
 #Uncomment for software floating point
-#add_compile_options(-mfloat-abi=soft)
+add_compile_options(-mfloat-abi=soft)
 
 add_compile_options(-mcpu=cortex-m4 -mthumb -mthumb-interwork)
 add_compile_options(-ffunction-sections -fdata-sections -fno-common -fmessage-length=0)
@@ -97,12 +97,6 @@ add_custom_command(TARGET ${PROJECT_NAME}.elf POST_BUILD
         COMMENT "Building ${HEX_FILE}
 Building ${BIN_FILE}")
 
-
-
-
-
-
-
 # Path to STM32_Programmer_CLI can be overridden from CMake cache or CLion settings
 set(STM32_PROGRAMMER_CLI "/opt/stmcubeprogrammer/bin/STM32_Programmer_CLI" CACHE FILEPATH "Path to STM32_Programmer_CLI")
 
@@ -112,11 +106,9 @@ set(STM32_GNU_TOOLS_BIN
         "/opt/st/stm32cubeide_1.19.0/plugins/com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.13.3.rel1.linux64_1.0.0.202410170706/tools/bin"
         CACHE PATH "Path to GNU Tools for STM32 bin directory"
 )
-
 # Base PATH to use for the stm target to avoid problematic entries (e.g., Windows/WSL paths with spaces/parentheses)
 # You can override this from the CMake cache if needed.
 set(STM32_BASE_PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" CACHE STRING "Base PATH used by stm target (appended after STM32_GNU_TOOLS_BIN)")
-
 
 # Custom target to clean, build and then flash the generated .bin to the MCU using the CMake build
 add_custom_target(flash

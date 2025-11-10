@@ -69,6 +69,7 @@ static uint8_t cdc_send_blocking_chunked(const uint8_t *buf, uint16_t len)
   const uint16_t mtu = 64; // CDC_DATA_FS_MAX_PACKET_SIZE
   while (len) {
     uint16_t chunk = (len > mtu) ? mtu : len;
+
     while (CDC_Transmit_FS((uint8_t*)buf, chunk) == USBD_BUSY) {
       // kurz atmen, während USB sendet
       // optional: sensor_min_process();  // falls du zwischenzeitlich weiterarbeiten willst
@@ -94,6 +95,10 @@ static inline void dbg(const char *s)
     if (CDC_Transmit_FS((uint8_t*)s, (uint16_t)strlen(s)) == (uint8_t)USBD_OK) return;
     HAL_Delay(1);
   }
+}
+
+int _write(int file, char *ptr, int len) {
+  CDC_Transmit_FS((uint8_t*) ptr, len); return len;
 }
 
 
@@ -142,6 +147,70 @@ int main(void)
 
 
 
+  HAL_Delay(4000);
+  dbg("[INFO] Start-STM-Sensor\r\n");
+  HAL_Delay(1000);
+
+  // --- nach MX_Init() und TIM2-Init ---
+
+  __HAL_TIM_SET_COUNTER(&htim2, 0);
+  HAL_Delay(2000);
+
+  printf("__HAL_TIM_SET_COUNTER erfolgreich: %d, %s", __LINE__, __FUNCTION__);
+  HAL_StatusTypeDef tim_status = HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);   // X4-Decoder läuft jetzt. :contentReference[oaicite:0]{index=0}
+  if (tim_status == HAL_ERROR) {
+    printf("HAL_TIM_Encoder_Start HAL_ERROR: %d, %s\n\r", __LINE__, __FUNCTION__);
+    while (1) {
+      printf("HAL_TIM_Encoder_Start HAL_ERROR: %d, %s\n\r", __LINE__, __FUNCTION__);
+      HAL_Delay(1000);
+    }
+  }
+
+  printf("HAL_TIM_Encoder_Start erfolgreich: %d, %s", __LINE__, __FUNCTION__);
+
+  // einfache Poll-Schleife zum Testen
+  uint32_t last_cnt = __HAL_TIM_GET_COUNTER(&htim2);
+  uint32_t last_ms  = HAL_GetTick();
+
+
+  // Beispiel: lies alle 100 ms den TIM2-Encoder im X4-Mode aus
+  // Voraussetzungen: TIM2 im Encoder Mode TI1&TI2 (X4), IC1/IC2 Filter gesetzt (z. B. 10)
+
+  while (1) {
+    HAL_Delay(100);                          // Abtastintervall ≈ 100 ms
+    uint32_t now_ms  = HAL_GetTick();
+    uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
+
+    // Wrap-sichere 32-bit Delta-Berechnung:
+    int32_t dcnt = (int32_t)(now_cnt - last_cnt);   // wrap-sicher solange |Δ| < 2^31
+
+    // Intervall-Richtung aus Δ bestimmen (robust gegen Richtungswechsel innerhalb des Intervalls)
+    const char* dir_interval = (dcnt < 0) ? "DOWN" : (dcnt > 0) ? "UP" : "-";
+
+    // Kantenrate (edges/s). Im X4-Mode entspricht das 4× der Linien-Rate.
+    float dt_s = (now_ms - last_ms) / 1000.0f;
+    if (dt_s <= 0.0f) dt_s = 1e-6f;         // Guard gegen 0
+    float edges_per_sec = (float)dcnt / dt_s;
+
+
+
+    float edges_abs     = edges_per_sec >= 0 ? edges_per_sec : -edges_per_sec;
+
+
+
+    // OPTIONAL: mechanische Größe (falls Counts-per-Rev (CPR) bekannt)
+    // const float CPR = /* z.B. 1024.0f */; // Linien pro Umdrehung (vor X4!)
+    // float rev_per_sec = edges_per_sec / (CPR * 4.0f);
+    // float deg_abs     = fmodf(360.0f * ((double)now_cnt / (CPR * 4.0)), 360.0);
+
+    printf("[ENC] cnt=%lu  d=%ld  dir=%s  edges/s=%+.1f (|e|=%.1f)\r\n",
+           (unsigned long)now_cnt, (long)dcnt, dir_interval, edges_per_sec, edges_abs);
+
+    last_cnt = now_cnt;
+    last_ms  = now_ms;
+  }
+
+
 
 
   /* ========================= Stelle 1: Bring-up/Init ========================= */
@@ -180,14 +249,9 @@ int main(void)
   (void)CDC_Transmit_FS((uint8_t*)"CDC OK\r\n", 8);
   HAL_Delay(100);
 
-  /* Nur TIM2-Basis starten (für µs-Zeitstempel im EXTI); KEIN IC-Start */
-  dbg("[TIM2] base start\r\n");
-  __HAL_TIM_SET_COUNTER(&htim2, 0);
-  HAL_TIM_Base_Start(&htim2);
 
-  /* TIM2 Input Capture (SYNC_IN) starten: CH1 Rising (TI1), CH2 Falling (TI1 indirect) */
-  HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_1);
-  HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_2);
+
+
 
   /* USB/CDC & CRC sind bereits per MX_* initialisiert */
 
@@ -409,58 +473,34 @@ static void MX_TIM2_Init(void)
 
   /* USER CODE END TIM2_Init 0 */
 
-  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
-  TIM_SlaveConfigTypeDef sSlaveConfig = {0};
+  TIM_Encoder_InitTypeDef sConfig = {0};
   TIM_MasterConfigTypeDef sMasterConfig = {0};
-  TIM_IC_InitTypeDef sConfigIC = {0};
 
   /* USER CODE BEGIN TIM2_Init 1 */
 
   /* USER CODE END TIM2_Init 1 */
   htim2.Instance = TIM2;
-  htim2.Init.Prescaler = 169;
+  htim2.Init.Prescaler = 0;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim2.Init.Period = 20000;
+  htim2.Init.Period = 4294967295;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-  if (HAL_TIM_Base_Init(&htim2) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
-  if (HAL_TIM_ConfigClockSource(&htim2, &sClockSourceConfig) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if (HAL_TIM_IC_Init(&htim2) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sSlaveConfig.SlaveMode = TIM_SLAVEMODE_RESET;
-  sSlaveConfig.InputTrigger = TIM_TS_TI1FP1;
-  sSlaveConfig.TriggerPolarity = TIM_INPUTCHANNELPOLARITY_FALLING;
-  sSlaveConfig.TriggerFilter = 0;
-  if (HAL_TIM_SlaveConfigSynchro(&htim2, &sSlaveConfig) != HAL_OK)
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+  sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC1Filter = 10;
+  sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC2Filter = 10;
+  if (HAL_TIM_Encoder_Init(&htim2, &sConfig) != HAL_OK)
   {
     Error_Handler();
   }
   sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
   sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
   if (HAL_TIMEx_MasterConfigSynchronization(&htim2, &sMasterConfig) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sConfigIC.ICPolarity = TIM_INPUTCHANNELPOLARITY_FALLING;
-  sConfigIC.ICSelection = TIM_ICSELECTION_DIRECTTI;
-  sConfigIC.ICPrescaler = TIM_ICPSC_DIV1;
-  sConfigIC.ICFilter = 0;
-  if (HAL_TIM_IC_ConfigChannel(&htim2, &sConfigIC, TIM_CHANNEL_1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sConfigIC.ICPolarity = TIM_INPUTCHANNELPOLARITY_RISING;
-  sConfigIC.ICSelection = TIM_ICSELECTION_INDIRECTTI;
-  if (HAL_TIM_IC_ConfigChannel(&htim2, &sConfigIC, TIM_CHANNEL_2) != HAL_OK)
   {
     Error_Handler();
   }
