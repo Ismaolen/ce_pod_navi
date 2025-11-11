@@ -422,7 +422,7 @@ void disable_speed_ctrl(MotorDef *mdef)
 	set_motor_pwm(mdef,0);
 }
 
-void set_motor_speed(MotorDef *mdef, int16_t rpm)
+void set_motor_speed(MotorDef *mdef, float rpm)
 {
 
 	if (mdef->enabled == false) return;
@@ -433,8 +433,8 @@ void set_motor_speed(MotorDef *mdef, int16_t rpm)
 		rpm = mdef->max_speed;
 	}
 
-	if (rpm < -1 * (int16_t)(mdef->max_speed)) {
-		rpm = -1 * (int16_t)(mdef->max_speed);
+	if (rpm < -1 * (mdef->max_speed)) {
+		rpm = -1 * (mdef->max_speed);
 	}
 
 	mdef->speed_target = rpm;
@@ -468,13 +468,13 @@ void speed_ctrl_step(MotorDef *mdef)
         int32_t dir  = (mdef->cur_speed < mdef->speed_target) ? +1 : -1;
         int32_t step = ((int32_t)mdef->speed_ramp * (int32_t)dt_ms + 9) / 10;  // ~round
         if (step == 0) step = 1;  // immer vorankommen
-        int32_t s = (int32_t)mdef->cur_speed + dir * step;
+        float s = mdef->cur_speed + dir * step;
         if (dir > 0) {
             if (s > mdef->speed_target) s = mdef->speed_target;
         } else {
             if (s < mdef->speed_target) s = mdef->speed_target;
         }
-        mdef->cur_speed = (int16_t)s;
+        mdef->cur_speed = s;
     }
 
     /* Encoder-Differenz */
@@ -771,7 +771,7 @@ PodDef get_pod_def(void) {
 
 	
 	// result.baseline	 = 126; // User Änderung
-	result.baseline	 = 126;
+	result.baseline	 = 152.71;
 
 	result.wheel_radius = 24;
 

@@ -16,15 +16,16 @@ typedef struct {
 	volatile uint32_t* in2_ccr;
 	volatile uint32_t* encoder;
 	// config
-	uint16_t           max_speed;
+	float           max_speed;
 	uint16_t           enc_steps_per_rotation;
 
 	// state
 	bool               enabled;
 	bool               speed_ctrl;
-	int16_t            speed_target;
-	int16_t            cur_speed;
-	int16_t            speed_ramp;
+	// int16_t            speed_target;
+	float            speed_target;
+	float            cur_speed;
+	float            speed_ramp;
 	uint16_t           last_enc;
 	uint32_t           last_time;
 	int16_t            cur_pwm;
@@ -35,6 +36,8 @@ typedef struct {
 	float              k_p;
 	float              k_i;
 	float              k_d;
+
+
 
 } MotorDef;
 
@@ -78,7 +81,7 @@ void disable_speed_ctrl(MotorDef *mdef);
 	set motor speed for the respective motor
 	input is signed rpm, range to be determined
 */
-void set_motor_speed(MotorDef *mdef, int16_t rpm);
+void set_motor_speed(MotorDef *mdef, float rpm);
 
 /*
 	execute a single step of the speed control

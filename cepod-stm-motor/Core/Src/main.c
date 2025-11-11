@@ -76,8 +76,12 @@ static void UserDefInit(void);
 
 
 /* NEU: Binär-Odometrie + USB-TX-Service (Hintergrund) */
+
+/*
 void odometry_step_packed(PodDef *pdef, int ticks);   // kommt aus ce_pod.c
 void usb_tx_service(void);                  // kommt aus ce_pod.c
+*/
+
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -88,68 +92,362 @@ void usb_tx_service(void);                  // kommt aus ce_pod.c
 
 #include "usbd_cdc_if.h"
 #include <string.h>
+// usb_printf.c (oder in usbd_cdc_if.c anhängen)
+#include "usbd_cdc_if.h"
+#include <string.h>
+#include <stdarg.h>
 
-/* -------- printf-Ringpuffer -------- */
-#define PRINT_RING_CAP   8
-#define PRINT_MAX_CHUNK 64   // USB FS MaxPacketSize = 64
+/* ========= Parameter ======== */
+#define USB_TX_RING_SIZE   2048       // Großer Byte-Ringpuffer
+#define USB_MAX_PKT        64         // FS Bulk MaxPacket
+#define USB_WRITE_TIMEOUT  5          // ms: sanfter Best-Effort im _write()
 
-typedef struct {
-  uint16_t len;
-  uint8_t  data[PRINT_MAX_CHUNK];
-} print_chunk_t;
+/* ========= Byte-Ring ======== */
+static uint8_t  tx_ring[USB_TX_RING_SIZE];
+static volatile uint16_t tx_head = 0;  // schreibt
+static volatile uint16_t tx_tail = 0;  // liest
 
-static volatile uint8_t pr_head = 0, pr_tail = 0;
-static print_chunk_t pr_buf[PRINT_RING_CAP];
-
-static inline uint8_t pr_is_full(void){
-  return (uint8_t)((pr_head + 1) % PRINT_RING_CAP) == pr_tail;
+static inline uint16_t _ring_free(void) {
+  uint16_t head = tx_head, tail = tx_tail;
+  return (uint16_t)((tail + USB_TX_RING_SIZE - head - 1u) % USB_TX_RING_SIZE);
 }
-static inline uint8_t pr_is_empty(void){
-  return pr_head == pr_tail;
+static inline uint16_t _ring_count(void) {
+  uint16_t head = tx_head, tail = tx_tail;
+  return (uint16_t)((head + USB_TX_RING_SIZE - tail) % USB_TX_RING_SIZE);
 }
-
-/* -------- printf -> _write(): nur in den Ring, NICHT direkt CDC -------- */
-int _write(int file, char *ptr, int len)
-{
-  const uint8_t *p = (const uint8_t*)ptr;
-  int remaining = len;
-
-  while (remaining > 0) {
-    while (pr_is_full()) {
-      /* Kein Platz: kurz atmen, Service weiterlaufen lassen */
-      HAL_Delay(1);
-    }
-    uint16_t chunk = (remaining > PRINT_MAX_CHUNK) ? PRINT_MAX_CHUNK : remaining;
-    uint8_t idx = pr_head;
-    pr_buf[idx].len = chunk;
-    memcpy(pr_buf[idx].data, p, chunk);
-    pr_head = (uint8_t)((pr_head + 1) % PRINT_RING_CAP);
-
-    p         += chunk;
-    remaining -= chunk;
-  }
-  return len;
+static inline void _ring_push_byte(uint8_t b) {
+  uint16_t h = tx_head;
+  tx_ring[h] = b;
+  tx_head = (uint16_t)((h + 1u) % USB_TX_RING_SIZE);
+}
+static inline uint8_t _ring_pop_byte(uint8_t *out) {
+  if (tx_tail == tx_head) return 0;
+  uint16_t t = tx_tail;
+  *out = tx_ring[t];
+  tx_tail = (uint16_t)((t + 1u) % USB_TX_RING_SIZE);
+  return 1;
 }
 
-/* -------- USB verfügbar? -------- */
+/* ========= USB-Status ======== */
 extern USBD_HandleTypeDef hUsbDeviceFS;
-static inline uint8_t cdc_ready(void){
+
+static inline uint8_t cdc_ready(void) {
   return (hUsbDeviceFS.pClassData != NULL);
 }
 
-/* -------- Service im main-Loop oft aufrufen -------- */
+/* ========= ZLP-Flag ======== */
+/* Wenn genau 64 Bytes gesendet wurden und der Ring danach leer ist,
+   muss bei FS-CDC oft ein ZLP hinterher, damit die Host-Seite das
+   Ende des Transfers erkennt. */
+static volatile uint8_t pend_zlp = 0;
+
+/* ========= Service: Packetisieren & Senden ======== */
 void usb_tx_service(void)
 {
   if (!cdc_ready()) return;
 
-  /* Nur EIN Paket pro Aufruf versuchen (non-blocking) */
-  if (!pr_is_empty()) {
-    uint8_t idx = pr_tail;
-    if (CDC_Transmit_FS((uint8_t*)pr_buf[idx].data, pr_buf[idx].len) == USBD_OK) {
-      pr_tail = (uint8_t)((pr_tail + 1) % PRINT_RING_CAP);
+  // Zuerst ZLP nachreichen, wenn noch offen und CDC frei
+  if (pend_zlp) {
+    if (CDC_Transmit_FS(NULL, 0) == USBD_OK) {
+      pend_zlp = 0;
+    }
+    return; // pro call max eine Aktion
+  }
+
+  // Nächste Payload bis zu 64 B coalescen
+  if (_ring_count() == 0) return;
+
+  uint8_t pkt[USB_MAX_PKT];
+  uint16_t n = 0;
+  while ((n < USB_MAX_PKT) && _ring_pop_byte(&pkt[n])) {
+    n++;
+  }
+
+  // Senden (non-blocking)
+  if (CDC_Transmit_FS(pkt, n) == USBD_OK) {
+    // Falls exakt 64 B und Ring jetzt leer -> ZLP vormerken
+    if (n == USB_MAX_PKT && _ring_count() == 0) {
+      pend_zlp = 1;
+    }
+  } else {
+    // USB BUSY: zurücklegen (einfachste Variante: tail zurückrollen)
+    // -> so verlieren wir nichts; beim nächsten Service kommt neuer Versuch
+    // Achtung: zurückrollen in umgekehrter Reihenfolge
+    while (n--) {
+      tx_tail = (uint16_t)((tx_tail + USB_TX_RING_SIZE - 1u) % USB_TX_RING_SIZE);
+      tx_ring[tx_tail] = pkt[n];
     }
   }
 }
+
+/* ========= printf-Backend ======== */
+int _write(int file, char *ptr, int len)
+{
+  (void)file;
+  const uint8_t *p = (const uint8_t*)ptr;
+  uint32_t start = HAL_GetTick();
+
+  int remaining = len;
+  while (remaining > 0) {
+    // CRLF-Konvertierung: \n -> \r\n (für Terminal-Kompatibilität)
+    uint8_t b = *p++;
+    if (b == '\n') {
+      // 2 Bytes platz nötig
+      while (_ring_free() < 2) {
+        usb_tx_service();
+        if ((HAL_GetTick() - start) >= USB_WRITE_TIMEOUT) {
+          // Best-Effort: abbrechen, Rest verwerfen (oder return, wie du willst)
+          return (len - remaining);
+        }
+      }
+      _ring_push_byte('\r');
+      _ring_push_byte('\n');
+    } else {
+      // 1 Byte platz nötig
+      while (_ring_free() < 1) {
+        usb_tx_service();
+        if ((HAL_GetTick() - start) >= USB_WRITE_TIMEOUT) {
+          return (len - remaining);
+        }
+      }
+      _ring_push_byte(b);
+    }
+
+    remaining--;
+    // Während langer Outputs schon mal service aufrufen
+    if ((remaining & 0x0F) == 0) usb_tx_service();
+  }
+
+  // Optional: sofort anschieben
+  usb_tx_service();
+  return len;
+}
+
+/* ========= hilfreiche „serving delay“ ========= */
+/* Ersetzt lange HAL_Delay, damit USB nicht verhungert */
+void usb_friendly_delay(uint32_t ms)
+{
+  uint32_t t0 = HAL_GetTick();
+  while ((HAL_GetTick() - t0) < ms) {
+    usb_tx_service();          // CDC pumpen
+    __NOP(); __NOP(); __NOP(); // winzige Entlastung (oder __WFI(); falls erlaubt)
+  }
+}
+
+
+
+
+
+
+
+
+
+
+// CONFIG
+// *** EINMALIGE 360°-Rotation, sehr langsam (z.B. 1°/s) ***
+// Hinweis: 'cnt_per_360_m3' passt bei dir bereits (900). Wenn du das kalibrierst:
+// - größerer Wert = längere Drehung; kleinerer = kürzere.
+// const uint32_t cnt_per_360_m3 = 5726;     // aus deinem Setup
+const uint32_t cnt_per_360_m3 = 5726;     // aus deinem Setup
+const float    rate_deg_s      = 1.0f;    // sehr langsam
+const int8_t   dir_sign        = 1;      // +1 oder -1
+
+// cnt_per_360_m3 = 900 * (126 / 24) = 900 * 5.25 = 4725
+// cnt_per_360_m3 = 900 * (152.71 / 24) = 5726.625u
+
+const uint32_t CTRL_PERIOD  = 20;     // ms: bewusst etwas größer, damit speed_ctrl_step nicht „0-Delta“ sieht
+const uint32_t LOOP_SLEEP  = 1;     // ms
+
+
+
+
+
+
+
+
+
+
+
+
+// === Parameter (ggf. nach oben in deine "User section" verschieben) ===
+#define CTRL_PERIOD_MS         20u     // Regler-Aufrufperiode (wie ~50 Hz)
+#define STALL_DT_MS            20000u   // 2s ohne Fortschritt -> Abbruch
+#define MIN_STEP_DEG           1.0f    // "Fortschritt" wird ab 1° gezählt
+#define MIN_TOL_DEG            0.5f    // mind. 0.5° Toleranz beim Ziel
+#define STOP_CONFIRM_MS        800u    // nach STOP: bis zu 0.8s prüfen
+#define STOP_WIN_SIZE          5       // 3/5 Messungen müssen "still" sein
+#define STOP_STILL_THRESH_CNT  2       // "still" = |Δcnt| <= 2 Counts je Probe
+
+// kleine Hilfsfunktion: absoluter Wert für int32
+static inline uint32_t uabs32(int32_t v) { return (uint32_t)((v < 0) ? -v : v); }
+
+// === Drop-in: ersetzt deine rotate_in_place_deg_blocking(...) ===
+static void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
+                                         const uint32_t cnt_per_360_m3,
+                                         int8_t  dir_sign)   // +1 / -1
+{
+  if (dir_sign == 0) dir_sign = +1;
+
+  // 1) Ziel in Counts (double für exakte Rundung)
+  const double target_counts_d = ((double)cnt_per_360_m3) * ((double)deg / 360.0);
+  const uint32_t target_counts = (uint32_t)llround(target_counts_d);
+
+  // 2) sehr langsame Winkelgeschwindigkeit in rad/s
+  const float omega = (rate_deg_s * (float)M_PI) / 180.0f;
+
+  // 3) Derived helper: Counts pro Grad, min. Fortschritt & Toleranz in Counts
+  const double cnt_per_deg_d   = (cnt_per_360_m3 / 360.0);
+  const uint32_t min_step_counts = (uint32_t)llround(cnt_per_deg_d * (double)MIN_STEP_DEG);
+  const uint32_t min_tol_counts  = (uint32_t)llround(cnt_per_deg_d * (double)MIN_TOL_DEG);
+
+  // 4) Safety/Heartbeat "primen", Regler aktivieren
+  enable_motor(&motor1); enable_speed_ctrl(&motor1);
+  enable_motor(&motor2); enable_speed_ctrl(&motor2);
+  enable_motor(&motor3); enable_speed_ctrl(&motor3);
+
+  pod_ctrl.last_heartbeat  = HAL_GetTick();
+  pod_ctrl.good_heartbeats = MAX_GOOD_HEARTBEATS;
+  pod.safe_mode            = false;
+
+  // 5) In-place drehen (x=y=0)
+  float dir_xy[2] = {0.0f, 0.0f};
+  set_joint_movement(&pod, dir_xy, ((float)dir_sign) * omega);
+
+  // 6) Start-Referenz & Zeitleisten
+  const uint32_t cnt0        = (uint32_t)(htim4.Instance->CNT);
+  const uint32_t t_start     = HAL_GetTick();
+  uint32_t       last_ctrl_t = t_start;
+
+  // Für Look-Ahead/Toleranz: erwarteter Schritt bis zum nächsten Kontrollzyklus
+  const float dt_s = (float)CTRL_PERIOD_MS / 1000.0f;
+
+  // Fortschritts-Watchdog
+  uint32_t last_prog_counts = 0;
+  uint32_t last_prog_t      = t_start;
+
+  for (;;)
+  {
+    const uint32_t t = HAL_GetTick();
+
+    // ===== Heartbeat selbst füttern (damit safe_mode nicht greift) =====
+    pod_ctrl.last_heartbeat = t;
+    if (t - pod_ctrl.last_heartbeat > HEARTBEAT_MAXTIME) {
+      pod.safe_mode = true;
+      disable_motor(&motor1);
+      disable_motor(&motor2);
+      disable_motor(&motor3);
+      pod_ctrl.good_heartbeats = 0;
+    } else {
+      if (pod_ctrl.good_heartbeats < MAX_GOOD_HEARTBEATS) {
+        pod_ctrl.good_heartbeats++;
+      }
+      if ((pod.safe_mode == true) && (pod_ctrl.good_heartbeats == MAX_GOOD_HEARTBEATS)) {
+        enable_motor(&motor1); enable_speed_ctrl(&motor1);
+        enable_motor(&motor2); enable_speed_ctrl(&motor2);
+        enable_motor(&motor3); enable_speed_ctrl(&motor3);
+        pod.safe_mode = false;
+      }
+    }
+
+    // ===== Regler in fixer Periode takten =====
+    if ((t - last_ctrl_t) >= CTRL_PERIOD_MS) {
+      speed_ctrl_step(&motor1);
+      speed_ctrl_step(&motor2);
+      speed_ctrl_step(&motor3);
+      last_ctrl_t = t;
+    }
+
+    // ===== Fortschritt Richtung Soll (wrap-sicher) =====
+    const uint32_t cnt_now_u = (uint32_t)(htim4.Instance->CNT);
+    const int32_t  d         = (int32_t)(cnt_now_u - cnt0);         // vorzeichenbehaftet
+    const int32_t  d_dir_i   = ((int32_t)dir_sign) * d;             // nur Sollrichtung
+    const uint32_t prog      = (d_dir_i >= 0) ? (uint32_t)d_dir_i : 0u;
+
+    // ===== Look-Ahead/Toleranz wie Python =====
+    // physikalisch erwartete Zunahme bis zum nächsten steuernden Schritt (2*Compare pro Periode berücksichtigen
+    // ist hier nicht nötig, da wir in 'ω' denken): step_a = |ω| * dt
+    const float    step_a_rad  = fabsf(omega) * dt_s * 1.2f; // *1.2 "look ahead"
+    const double   step_a_deg  = (double)step_a_rad * (180.0 / M_PI);
+    const uint32_t step_a_cnt  = (uint32_t)llround(step_a_deg * cnt_per_deg_d);
+
+    const uint32_t tol_counts  = (step_a_cnt > min_tol_counts) ? step_a_cnt : min_tol_counts;
+    // const uint32_t tol_counts  = 2;
+
+
+    if ((t % 333) == 0) {
+      printf("[ROT] prog=%lu  target=%lu  tol=%lu  deg~%.1f\n",
+             (unsigned long)prog,
+             (unsigned long)target_counts,
+             (unsigned long)tol_counts,
+             (double)prog * 360.0 / (double)cnt_per_360_m3);
+      // 1–3 ms reichen für <64B; bei längeren Zeilen ggf. erhöhen
+      // usb_friendly_delay(3);
+    }
+
+    usb_tx_service();
+
+    // 10-ms-Takt einhalten – im Wait noch mal TX pumpen #1#
+    while (HAL_GetTick() - t < 1) {
+      usb_tx_service();      // Puffer leeren, falls USB beschäftigt
+    }
+    // Ziel erreicht?
+    if (prog + tol_counts >= target_counts) {
+      break;
+    }
+
+    // Fortschritt-Watchdog (≥ 1° seit letzter Marke?)
+    if (prog >= last_prog_counts + (min_step_counts ? min_step_counts : 1u)) {
+      last_prog_counts = prog;
+      last_prog_t      = t;
+    } else if ((t - last_prog_t) > STALL_DT_MS) {
+      // Keine Fortschritte → sicher abbrechen
+      break;
+    }
+
+    // HAL_Delay(LOOP_SLEEP); // kleine Ruhe (schont CPU), CTRL_PERIOD taktet den Regler ohnehin
+  }
+
+  // ===== Robuster Stop (Mehrheitsentscheid wie Python) =====
+  set_joint_movement(&pod, dir_xy, 0.0f);
+
+  uint8_t win[STOP_WIN_SIZE] = {0};
+  uint8_t win_pos = 0;
+  uint32_t t0_stop = HAL_GetTick();
+  uint32_t last_cnt = (uint32_t)(htim4.Instance->CNT);
+
+  for (;;) {
+    // PWM "hart" auf 0 halten (falls noch Rest-Sollwerte reinsickern)
+    *(motor1.in1_ccr) = *(motor1.in2_ccr) = 0;
+    *(motor2.in1_ccr) = *(motor2.in2_ccr) = 0;
+    *(motor3.in1_ccr) = *(motor3.in2_ccr) = 0;
+
+    HAL_Delay(20);
+
+    const uint32_t cnt_now = (uint32_t)(htim4.Instance->CNT);
+    const uint32_t dabs    = uabs32((int32_t)(cnt_now - last_cnt));
+    last_cnt = cnt_now;
+
+    const uint8_t still = (dabs <= STOP_STILL_THRESH_CNT) ? 1u : 0u;
+    win[win_pos] = still;
+    win_pos = (uint8_t)((win_pos + 1) % STOP_WIN_SIZE);
+
+    // 3 von 5 "still"?
+    uint8_t sum = 0;
+    for (uint8_t i = 0; i < STOP_WIN_SIZE; ++i) sum += win[i];
+    if (sum >= 3) break;
+
+    if ((HAL_GetTick() - t0_stop) > STOP_CONFIRM_MS) break;
+  }
+
+  // endgültig still
+  set_joint_movement(&pod, dir_xy, 0.0f);
+  *(motor1.in1_ccr) = *(motor1.in2_ccr) = 0;
+  *(motor2.in1_ccr) = *(motor2.in2_ccr) = 0;
+  *(motor3.in1_ccr) = *(motor3.in2_ccr) = 0;
+
+  HAL_Delay(150);
+}
+
 
 
 
@@ -165,7 +463,7 @@ void usb_tx_service(void)
 
 // --- Einmal-Rotation auf der Stelle (blocking) -----------------------------
 // Nutzt Motor3-Encoder (TIM4->CNT) wie in deinem Projekt.
-static void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
+static void rotate_in_place_deg_blocking2(const float deg, const float rate_deg_s,
                                          const uint32_t cnt_per_360_m3,
                                          int8_t  dir_sign)   // +1 / -1
 {
@@ -210,13 +508,8 @@ static void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s
   // --- Timeout als Netz & dämpfende Wartezeit pro Loop ---
   const uint32_t t_start     = HAL_GetTick();
   const uint32_t TIMEOUT_MS  = 60000;
-  const uint32_t CTRL_PERIOD  = 5;     // ms: bewusst etwas größer, damit speed_ctrl_step nicht „0-Delta“ sieht
+
   uint32_t       last_ctrl_ms = t_start;
-  const uint32_t LOOP_SLEEP  = 5;     // ms
-
-
-
-
 
   for (;;) {
     // ====== HEARTBEAT / SAFETY GATE (selbst-gefüttert) ======
@@ -256,15 +549,6 @@ static void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s
       last_ctrl_ms = t;
    }
 
-
-
-    /*
-    const uint32_t cnt_now = (uint32_t)(htim4.Instance->CNT);
-    const int32_t d = (int32_t)(cnt_now - cnt0); // vorzeichenbehaftet
-    const float d_dir = dir_sign * d; // nur gewünschte Richtung zählen
-    const uint32_t prog = (d_dir >= 0) ? (uint32_t)d_dir : 0u;
-    */
-
     // ====== Fortschritt in Soll-Richtung prüfen (wrap-sicher) ======
     const  uint32_t cnt_now = (uint32_t)(htim4.Instance->CNT);
     const int32_t  d       = (int32_t)(cnt_now - cnt0);   // vorzeichenbehaftet
@@ -291,6 +575,7 @@ static void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s
   // kleine Haltezeit
   HAL_Delay(150);
 }
+
 
 
 
@@ -365,8 +650,9 @@ int main(void)
   printf("CRC OK ✅\n\r");
   usb_tx_service();
   usb_tx_service();
+  /*usb_tx_service();
   usb_tx_service();
-  HAL_Delay(200);
+  usb_tx_service();*/
 
   /*
   crc_selftest();
@@ -374,8 +660,13 @@ int main(void)
   printf("CRC OK ✅\n\r");
   usb_tx_service();
   usb_tx_service();
+  /*usb_tx_service();
   usb_tx_service();
-  HAL_Delay(7000);
+  usb_tx_service();*/
+  HAL_Delay(3000);
+
+
+
 
 
 
@@ -414,6 +705,7 @@ int main(void)
   BatteryADC_Init();
 
 
+
 //  pod.baseline     = 152.71f;          // R = 152.71 mm (von dir vorgegeben)
 //  pod.wheel_radius = 24.0f;            // <- echten Radradius mm einsetzen!
 
@@ -422,18 +714,9 @@ int main(void)
 
 
   printf("Start rotation %d \n\r", __LINE__);
+  usb_tx_service();
+  usb_tx_service();
 
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
 
 
 
@@ -446,17 +729,6 @@ int main(void)
   enable_speed_ctrl(&motor3);
   */
 
-  HAL_Delay(250);
-
-  // *** EINMALIGE 360°-Rotation, sehr langsam (z.B. 1°/s) ***
-  // Hinweis: 'cnt_per_360_m3' passt bei dir bereits (900). Wenn du das kalibrierst:
-  // - größerer Wert = längere Drehung; kleinerer = kürzere.
-  const uint32_t cnt_per_360_m3 = 5726;     // aus deinem Setup
-  const float    rate_deg_s      = 2.0f;    // sehr langsam
-  const int8_t   dir_sign        = 1;      // +1 oder -1
-
-  // cnt_per_360_m3 = 900 * (126 / 24) = 900 * 5.25 = 4725
-  // cnt_per_360_m3 = 900 * (152.71 / 24) = 5726.625u
 
 
   rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
@@ -464,11 +736,12 @@ int main(void)
   // ab hier läuft die normale Hauptschleife (steht jetzt)
 
 
+
   while (1) {
     // printf("180 grad erreicht %d \n\r", __LINE__);
     // rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
-    usb_tx_service();
-    HAL_Delay(4000);
+    /*usb_tx_service();*/
+  __WFI();
   }
 
 
@@ -568,10 +841,10 @@ int main(void)
 
 
 
-    //10-ms-Takt einhalten – im Wait noch mal TX pumpen #2#
+    /*//10-ms-Takt einhalten – im Wait noch mal TX pumpen #3#
     while (HAL_GetTick() - t < 10) {
       usb_tx_service();      // Puffer leeren, falls USB beschäftigt
-    }
+    }*/
 
 
 
@@ -641,7 +914,7 @@ int main(void)
 
     process_ctrl_packets(&pod_ctrl, &pod);
 
-    odometry_step_packed(&pod, tick);
+    /*odometry_step_packed(&pod, tick);*/
     tick++;
 
   }
