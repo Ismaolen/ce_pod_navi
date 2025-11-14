@@ -126,7 +126,6 @@ static inline void tx_enqueue(const OdomFrame *f)
     g_tx.head = next_head;
 }*/
 
-// ====== Encoder-Abfrage (de: deine vorhandene Funktion verwenden) ======
 // extern uint16_t get_encoder(MotorDef *m);
 
 // ====== Minimal-Odometrie: nur ΔTicks + Δt senden ======
@@ -504,7 +503,7 @@ void speed_ctrl_step(MotorDef *mdef)
     if (mdef->spd_ctrl_err_sum >  32767) mdef->spd_ctrl_err_sum =  32767;
     if (mdef->spd_ctrl_err_sum < -32767) mdef->spd_ctrl_err_sum = -32767;
 
-    /* PID → PWM-Inkrement (Gains bleiben in deinen bisherigen Einheiten) */
+    /* PID → PWM-Inkrement */
     float pwm_update =
         (float)speed_ctrl_err            * mdef->k_p +
         (float)mdef->spd_ctrl_err_sum    * mdef->k_i +

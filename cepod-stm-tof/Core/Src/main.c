@@ -22,9 +22,12 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <tgmath.h>
+
 #include "usbd_cdc.h"
 #include "usbd_cdc_if.h"
 #include "../app/Inc/sensor_min.h"
+#include "time.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -46,6 +49,7 @@
 I2C_HandleTypeDef hi2c1;
 
 TIM_HandleTypeDef htim2;
+TIM_HandleTypeDef htim6;
 
 /* USER CODE BEGIN PV */
 
@@ -56,6 +60,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_I2C1_Init(void);
+static void MX_TIM6_Init(void);
 /* USER CODE BEGIN PFP */
 
 #include "usbd_cdc_if.h"
@@ -72,7 +77,7 @@ static uint8_t cdc_send_blocking_chunked(const uint8_t *buf, uint16_t len)
 
     while (CDC_Transmit_FS((uint8_t*)buf, chunk) == USBD_BUSY) {
       // kurz atmen, während USB sendet
-      // optional: sensor_min_process();  // falls du zwischenzeitlich weiterarbeiten willst
+      // optional: sensor_min_process();
       HAL_Delay(1);
     }
 
@@ -100,6 +105,77 @@ static inline void dbg(const char *s)
 int _write(int file, char *ptr, int len) {
   CDC_Transmit_FS((uint8_t*) ptr, len); return len;
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+static void tim6_delay_ms_local(uint32_t ms)
+{
+  // Falls TIM6 auf 1 MHz läuft (1 tick = 1 us):
+  while (ms--) {
+    uint32_t start = TIM6->CNT;
+    while ((uint32_t)(TIM6->CNT - start) < 1000u) { __NOP(); }
+  }
+}
+
+// global: Count an der Stelle, wo Start-Gap erkannt wurde
+uint32_t enc_sync_zero = 0;
+
+// --- die Flag, die in der ISR gesetzt wird ---
+// volatile, weil sie von ISR und von Main/Loop gelesen/geschrieben wird.
+volatile uint8_t sync_start_flag = 0;
+
+
+/* --------------------------
+   EXTI Callback (ISR-seitig)
+   --------------------------
+   Nur die Flag setzen - kein printf, kein Blocking!
+   HAL ruft diese Callback nachdem IRQ pending gecleart wurde.
+   (Keep ISR short).
+*/
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+{
+  if (GPIO_Pin == SYNC_IN_Pin) {
+    // sehr kurz: nur die shared volatile-Flag setzen
+    sync_start_flag = 1;
+    // fertig — ISR beendet sich schnell
+  }
+}
+
+
+
+
+
+
 
 
 /* USER CODE END 0 */
@@ -133,7 +209,7 @@ int main(void)
   // Sicherstellen das das aktiviert wurde: __HAL_RCC_SYSCFG_CLK_ENABLE();
   // stm32g4xx_hal_msp.c: void HAL_MspInit(void)
 
-  /* Fast Mode Plus aktivieren – wähle passend zu deinem Pin-Mapping */
+  /* Fast Mode Plus aktivieren*/
   // HAL_I2CEx_EnableFastModePlus(I2C_FASTMODEPLUS_I2C1);
 
   /* USER CODE END SysInit */
@@ -143,73 +219,185 @@ int main(void)
   MX_TIM2_Init();
   MX_USB_Device_Init();
   MX_I2C1_Init();
+  MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
 
 
-
-  HAL_Delay(4000);
-  dbg("[INFO] Start-STM-Sensor\r\n");
+  dbg("[INFO] Start-STM-Sensor\n\r");
   HAL_Delay(1000);
 
   // --- nach MX_Init() und TIM2-Init ---
 
-  __HAL_TIM_SET_COUNTER(&htim2, 0);
-  HAL_Delay(2000);
 
-  printf("__HAL_TIM_SET_COUNTER erfolgreich: %d, %s", __LINE__, __FUNCTION__);
+
+  printf("__HAL_TIM_SET_COUNTER erfolgreich: %d, %s\n\r", __LINE__, __FUNCTION__);
   HAL_StatusTypeDef tim_status = HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);   // X4-Decoder läuft jetzt. :contentReference[oaicite:0]{index=0}
   if (tim_status == HAL_ERROR) {
     printf("HAL_TIM_Encoder_Start HAL_ERROR: %d, %s\n\r", __LINE__, __FUNCTION__);
     while (1) {
       printf("HAL_TIM_Encoder_Start HAL_ERROR: %d, %s\n\r", __LINE__, __FUNCTION__);
-      HAL_Delay(1000);
+      HAL_Delay(500);
+    }
+  }
+  __HAL_TIM_SET_COUNTER(&htim2, 0);
+  HAL_Delay(1000);
+
+  printf("HAL_TIM_Encoder_Start erfolgreich: %d, %s\n\r", __LINE__, __FUNCTION__);
+
+
+
+
+  HAL_TIM_Base_Start(&htim6);
+
+
+
+
+  // Encoder-Konfiguration
+#define CNT_PER_360         5726u
+#define SAMPLE_MS           50u
+#define MA_WINDOW           1
+// #define MA_WINDOW           5
+#define PRINT_MIN_DEG_STEP  1
+#define PRINT_MAX_PERIOD_MS 500u
+
+
+  static int64_t acc_counts_abs = 0;         // aufsummierte |Δcnt|
+  static int32_t d_hist[MA_WINDOW] = {0};
+  static uint8_t d_pos            = 0;
+  static float   edges_lp         = 0.0f;
+
+  static uint32_t cnt_zero        = 0;       // Referenz-Count für deg_mod
+  static double   last_deg_abs    = 0.0;     // für Ausgabe-Delta
+
+
+// --- einfache Winkelmessung ohne Richtung (nur Grad-Betrag seit Referenz) ---
+
+uint32_t last_ms  = HAL_GetTick();
+uint32_t last_prn = last_ms;
+
+// Referenz & Akkumulatoren initialisieren
+cnt_zero       = __HAL_TIM_GET_COUNTER(&htim2);
+acc_counts_abs = 0;
+last_deg_abs   = 0.0;
+
+uint32_t last_cnt = cnt_zero;
+bool     first    = true;
+
+// Einfacher Mess-Zustand: 0 = wartet auf Start, 1 = misst
+bool measuring = false;
+
+// MA / Filter-Init, falls global: d_hist[], d_pos, edges_lp müssen vorher deklariert sein
+for (uint8_t i = 0; i < MA_WINDOW; ++i) d_hist[i] = 0;
+d_pos   = 0;
+edges_lp = 0.0f;
+
+while (1) {
+
+  uint32_t now_ms = HAL_GetTick();
+  if ((now_ms - last_ms) < SAMPLE_MS) {
+    HAL_Delay(1);
+    continue;
+  }
+  uint32_t dt_ms = now_ms - last_ms;
+  last_ms = now_ms;
+
+  uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
+
+  // --- SYNC-Interrupt auswerten: Start/Ende der Messung ---
+  if (sync_start_flag) {
+    // Flag zurücksetzen (damit der nächste Puls wieder erkannt wird)
+    sync_start_flag = 0;
+
+    if (!measuring) {
+      // *** START einer neuen Messung ***
+      measuring     = true;
+
+      // Referenz und Zähler zurücksetzen
+      cnt_zero       = now_cnt;
+      last_cnt       = now_cnt;
+      acc_counts_abs = 0;
+      last_deg_abs   = 0.0;
+
+      // Filter-Fenster „frisch“ machen, damit edges_lp sauber startet
+      for (uint8_t i = 0; i < MA_WINDOW; ++i) d_hist[i] = 0;
+      d_pos   = 0;
+      edges_lp = 0.0f;
+
+      printf("[ENC] SYNC START -> MEASURING\r\n");
+    } else {
+      // *** ENDE der Messung ***
+      measuring = false;
+
+      // An dieser Stelle bleibt acc_counts_abs eingefroren.
+      double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+      printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
     }
   }
 
-  printf("HAL_TIM_Encoder_Start erfolgreich: %d, %s", __LINE__, __FUNCTION__);
+  // Δ wrap-sicher (TIM2 = 32-bit)
+  int32_t dcnt_raw = (int32_t)(now_cnt - last_cnt);
+  last_cnt = now_cnt;
 
-  // einfache Poll-Schleife zum Testen
-  uint32_t last_cnt = __HAL_TIM_GET_COUNTER(&htim2);
-  uint32_t last_ms  = HAL_GetTick();
-
-
-  // Beispiel: lies alle 100 ms den TIM2-Encoder im X4-Mode aus
-  // Voraussetzungen: TIM2 im Encoder Mode TI1&TI2 (X4), IC1/IC2 Filter gesetzt (z. B. 10)
-
-  while (1) {
-    HAL_Delay(100);                          // Abtastintervall ≈ 100 ms
-    uint32_t now_ms  = HAL_GetTick();
-    uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
-
-    // Wrap-sichere 32-bit Delta-Berechnung:
-    int32_t dcnt = (int32_t)(now_cnt - last_cnt);   // wrap-sicher solange |Δ| < 2^31
-
-    // Intervall-Richtung aus Δ bestimmen (robust gegen Richtungswechsel innerhalb des Intervalls)
-    const char* dir_interval = (dcnt < 0) ? "DOWN" : (dcnt > 0) ? "UP" : "-";
-
-    // Kantenrate (edges/s). Im X4-Mode entspricht das 4× der Linien-Rate.
-    float dt_s = (now_ms - last_ms) / 1000.0f;
-    if (dt_s <= 0.0f) dt_s = 1e-6f;         // Guard gegen 0
-    float edges_per_sec = (float)dcnt / dt_s;
-
-
-
-    float edges_abs     = edges_per_sec >= 0 ? edges_per_sec : -edges_per_sec;
-
-
-
-    // OPTIONAL: mechanische Größe (falls Counts-per-Rev (CPR) bekannt)
-    // const float CPR = /* z.B. 1024.0f */; // Linien pro Umdrehung (vor X4!)
-    // float rev_per_sec = edges_per_sec / (CPR * 4.0f);
-    // float deg_abs     = fmodf(360.0f * ((double)now_cnt / (CPR * 4.0)), 360.0);
-
-    printf("[ENC] cnt=%lu  d=%ld  dir=%s  edges/s=%+.1f (|e|=%.1f)\r\n",
-           (unsigned long)now_cnt, (long)dcnt, dir_interval, edges_per_sec, edges_abs);
-
-    last_cnt = now_cnt;
-    last_ms  = now_ms;
+  if (first) {
+    // erstes echtes Sample überspringen (kein gültiges dcnt)
+    first = false;
+    continue;
   }
 
+  // --- Winkel: IMMER aus dcnt_raw, aber nur im Messfenster aufsummieren ---
+  int32_t dcnt_abs = (dcnt_raw < 0) ? -dcnt_raw : dcnt_raw;
+  if (measuring) {
+    acc_counts_abs += (int64_t)dcnt_abs;
+  }
+
+  // --- edges/s nur als Info (gefiltert) ---
+  int32_t dcnt_filt = dcnt_raw;
+  const int32_t NOISE_THRESH_CNT = 2;
+  if (dcnt_filt > -NOISE_THRESH_CNT && dcnt_filt < NOISE_THRESH_CNT) {
+    dcnt_filt = 0;
+  }
+
+  // Moving Average auf Δ (mit Vorzeichen, nur für edges/s)
+  d_hist[d_pos] = dcnt_filt;
+  d_pos = (uint8_t)((d_pos + 1) % MA_WINDOW);
+  int32_t dsum = 0;
+  for (uint8_t i = 0; i < MA_WINDOW; ++i) dsum += d_hist[i];
+  float dcnt_avg = (float)dsum / (float)MA_WINDOW;
+
+  // edges/s (geglättet) + IIR (rein informativ)
+  float dt_s    = (float)dt_ms * 1e-3f;
+  float edges_ps = dcnt_avg / dt_s;
+  const float alpha = 0.3f;
+  edges_lp += alpha * (edges_ps - edges_lp);
+
+  // --- Winkelbetrag seit Referenz (ohne Richtung!) ---
+  double deg_abs = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+
+  // Optional: wenn eine aktuelle Mod-Position gewünscht:
+  // uint32_t rel_cnt = (uint32_t)(now_cnt - cnt_zero);
+  // double deg_mod = fmod((double)rel_cnt * 360.0 / (double)CNT_PER_360, 360.0);
+  // if (deg_mod < 0.0) deg_mod += 360.0;
+
+  bool do_print = (fabs(deg_abs - last_deg_abs) >= (double)PRINT_MIN_DEG_STEP)
+                  || ((now_ms - last_prn) >= PRINT_MAX_PERIOD_MS);
+
+  if (do_print) {
+    last_prn     = now_ms;
+    last_deg_abs = deg_abs;
+
+    /*
+    printf("[ENC] deg_abs=%.2f°  cnt=%lu  d_avg=%.1f  edges/s=%+.1f\r\n",
+           deg_abs,
+           (unsigned long)now_cnt,
+           (double)dcnt_avg,
+           (double)edges_lp);
+           */
+    printf("[TOF] deg_abs=%lu°\r\n",
+           (int32_t)deg_abs);
+
+
+  }
+}
 
 
 
@@ -485,7 +673,7 @@ static void MX_TIM2_Init(void)
   htim2.Init.Period = 4294967295;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI1;
   sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
   sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
   sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
@@ -506,7 +694,76 @@ static void MX_TIM2_Init(void)
   }
   /* USER CODE BEGIN TIM2_Init 2 */
 
+  /*
+  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = 0;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = 4294967295;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI2;
+  sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC1Filter = 4;
+  sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC2Filter = 4;
+  if (HAL_TIM_Encoder_Init(&htim2, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim2, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  */
+
+
+
+  // sConfig.EncoderMode = TIM_ENCODERMODE_TI2; // user changes
   /* USER CODE END TIM2_Init 2 */
+
+}
+
+/**
+  * @brief TIM6 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM6_Init(void)
+{
+
+  /* USER CODE BEGIN TIM6_Init 0 */
+
+  /* USER CODE END TIM6_Init 0 */
+
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM6_Init 1 */
+
+  /* USER CODE END TIM6_Init 1 */
+  htim6.Instance = TIM6;
+  htim6.Init.Prescaler = 169;
+  htim6.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim6.Init.Period = 65535;
+  htim6.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim6) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim6, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM6_Init 2 */
+
+  /* USER CODE END TIM6_Init 2 */
 
 }
 
@@ -543,7 +800,16 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
+  /*Configure GPIO pin : SYNC_IN_Pin */
+  GPIO_InitStruct.Pin = SYNC_IN_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+  HAL_GPIO_Init(SYNC_IN_GPIO_Port, &GPIO_InitStruct);
+
   /* EXTI interrupt init*/
+  HAL_NVIC_SetPriority(EXTI9_5_IRQn, 3, 0);
+  HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+
   HAL_NVIC_SetPriority(EXTI15_10_IRQn, 2, 0);
   HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
 

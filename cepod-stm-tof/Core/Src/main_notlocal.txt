@@ -100,7 +100,7 @@ int main(void)
   // Sicherstellen das das aktiviert wurde: __HAL_RCC_SYSCFG_CLK_ENABLE();
   // stm32g4xx_hal_msp.c: void HAL_MspInit(void)
 
-  /* Fast Mode Plus aktivieren – wähle passend zu deinem Pin-Mapping */
+  /* Fast Mode Plus aktivieren – wähle passend zu Pin-Mapping */
   HAL_I2CEx_EnableFastModePlus(I2C_FASTMODEPLUS_I2C1);
 
   /* USER CODE END SysInit */

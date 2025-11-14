@@ -66,6 +66,9 @@ void Error_Handler(void);
 #define S1_I2C_RST_GPIO_Port GPIOA
 #define S1_PWREN_Pin GPIO_PIN_3
 #define S1_PWREN_GPIO_Port GPIOA
+#define SYNC_IN_Pin GPIO_PIN_6
+#define SYNC_IN_GPIO_Port GPIOA
+#define SYNC_IN_EXTI_IRQn EXTI9_5_IRQn
 
 /* USER CODE BEGIN Private defines */
 

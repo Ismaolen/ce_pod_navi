@@ -69,6 +69,8 @@ void USB_CDC_RxHandler(uint8_t*, uint32_t);
 #define Enc1A_GPIO_Port GPIOA
 #define Enc2A_Pin GPIO_PIN_6
 #define Enc2A_GPIO_Port GPIOA
+#define SYNC_OUT_Pin GPIO_PIN_7
+#define SYNC_OUT_GPIO_Port GPIOA
 #define LED_Pin GPIO_PIN_6
 #define LED_GPIO_Port GPIOC
 #define M1In1_Pin GPIO_PIN_8

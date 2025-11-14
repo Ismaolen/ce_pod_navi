@@ -71,7 +71,6 @@ static uint8_t cdc_send_blocking_chunked(const uint8_t *buf, uint16_t len)
     uint16_t chunk = (len > mtu) ? mtu : len;
     while (CDC_Transmit_FS((uint8_t*)buf, chunk) == USBD_BUSY) {
       // kurz atmen, während USB sendet
-      // optional: sensor_min_process();  // falls du zwischenzeitlich weiterarbeiten willst
       HAL_Delay(1);
     }
 
@@ -128,7 +127,6 @@ int main(void)
   // Sicherstellen das das aktiviert wurde: __HAL_RCC_SYSCFG_CLK_ENABLE();
   // stm32g4xx_hal_msp.c: void HAL_MspInit(void)
 
-  /* Fast Mode Plus aktivieren – wähle passend zu deinem Pin-Mapping */
   // HAL_I2CEx_EnableFastModePlus(I2C_FASTMODEPLUS_I2C1);
 
   /* USER CODE END SysInit */

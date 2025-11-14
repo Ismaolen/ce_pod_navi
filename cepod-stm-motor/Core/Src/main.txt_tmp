@@ -196,7 +196,7 @@ int _write(int file, char *ptr, int len)
       while (_ring_free() < 2) {
         usb_tx_service();
         if ((HAL_GetTick() - start) >= USB_WRITE_TIMEOUT) {
-          // Best-Effort: abbrechen, Rest verwerfen (oder return, wie du willst)
+          // Best-Effort: abbrechen, Rest verwerfen 
           return (len - remaining);
         }
       }
@@ -245,10 +245,10 @@ void usb_friendly_delay(uint32_t ms)
 
 // CONFIG
 // *** EINMALIGE 360°-Rotation, sehr langsam (z.B. 1°/s) ***
-// Hinweis: 'cnt_per_360_m3' passt bei dir bereits (900). Wenn du das kalibrierst:
+// Hinweis: 'cnt_per_360_m3' passt bei dir bereits (900). :
 // - größerer Wert = längere Drehung; kleinerer = kürzere.
-// const uint32_t cnt_per_360_m3 = 5726;     // aus deinem Setup
-const uint32_t cnt_per_360_m3 = 5726;     // aus deinem Setup
+// const uint32_t cnt_per_360_m3 = 5726;
+const uint32_t cnt_per_360_m3 = 5726;
 const float    rate_deg_s      = 0.7f;    // sehr langsam
 const int8_t   dir_sign        = 1;      // +1 oder -1
 
@@ -269,7 +269,6 @@ const uint32_t LOOP_SLEEP  = 1;     // ms
 
 
 
-// === Parameter (ggf. nach oben in deine "User section" verschieben) ===
 #define CTRL_PERIOD_MS         20u     // Regler-Aufrufperiode (wie ~50 Hz)
 #define STALL_DT_MS            20000u   // 2s ohne Fortschritt -> Abbruch
 #define MIN_STEP_DEG           1.0f    // "Fortschritt" wird ab 1° gezählt
@@ -281,7 +280,6 @@ const uint32_t LOOP_SLEEP  = 1;     // ms
 // kleine Hilfsfunktion: absoluter Wert für int32
 static inline uint32_t uabs32(int32_t v) { return (uint32_t)((v < 0) ? -v : v); }
 
-// === Drop-in: ersetzt deine rotate_in_place_deg_blocking(...) ===
 static void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
                                          const uint32_t cnt_per_360_m3,
                                          int8_t  dir_sign)   // +1 / -1
@@ -462,7 +460,7 @@ static void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s
 
 
 // --- Einmal-Rotation auf der Stelle (blocking) -----------------------------
-// Nutzt Motor3-Encoder (TIM4->CNT) wie in deinem Projekt.
+// Nutzt Motor3-Encoder (TIM4->CNT)
 static void rotate_in_place_deg_blocking2(const float deg, const float rate_deg_s,
                                          const uint32_t cnt_per_360_m3,
                                          int8_t  dir_sign)   // +1 / -1
@@ -502,7 +500,7 @@ static void rotate_in_place_deg_blocking2(const float deg, const float rate_deg_
   float dir_xy[2] = {0.0f, 0.0f};
   set_joint_movement(&pod, dir_xy, ((float)dir_sign) * omega);
 
-  // --- Start-Zähler erfassen (Motor3-Encoder/TIM4 laut deinem Projekt) ---
+  // --- Start-Zähler erfassen (Motor3-Encoder/TIM4 ---
   const uint32_t cnt0 = (uint32_t)(htim4.Instance->CNT);
 
   // --- Timeout als Netz & dämpfende Wartezeit pro Loop ---

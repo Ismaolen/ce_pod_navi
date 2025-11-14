@@ -950,15 +950,15 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
     /* andere Channels werden nicht genutzt */
 }
 
-void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+/*void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
-    /* ToF-INT liegt auf PC13 laut .ioc */
+    /* ToF-INT liegt auf PC13 laut .ioc #1#
     if (GPIO_Pin == S1_INT_Pin) {
-        /* TIM2 zählt in 1 µs; Zeitstempel aus Counter lesen */
+        /* TIM2 zählt in 1 µs; Zeitstempel aus Counter lesen #1#
         //uint32_t t_int_us = __HAL_TIM_GET_COUNTER(&htim2);
-        /*smi_dbg_raw("HAL_GPIO_EXTI_Callback\n\r");*/
+        /*smi_dbg_raw("HAL_GPIO_EXTI_Callback\n\r");#1#
         uint32_t t_int_us = HAL_GetTick() * 1000u;
         sensor_min_on_tof_int(t_int_us);
         // sensor_min_on_tof_int(t_int_us);
     }
-}
+}*/

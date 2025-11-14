@@ -83,6 +83,9 @@ default.size.stdout \
 OBJDUMP_LIST += \
 cepod-stm-tof.list \
 
+OBJCOPY_BIN += \
+cepod-stm-tof.bin \
+
 
 # All Target
 all: main-build
@@ -106,12 +109,17 @@ cepod-stm-tof.list: $(EXECUTABLES) makefile objects.list $(OPTIONAL_TOOL_DEPS)
 	@echo 'Finished building: $@'
 	@echo ' '
 
+cepod-stm-tof.bin: $(EXECUTABLES) makefile objects.list $(OPTIONAL_TOOL_DEPS)
+	arm-none-eabi-objcopy  -O binary $(EXECUTABLES) "cepod-stm-tof.bin"
+	@echo 'Finished building: $@'
+	@echo ' '
+
 # Other Targets
 clean:
-	-$(RM) cepod-stm-tof.elf cepod-stm-tof.list cepod-stm-tof.map default.size.stdout
+	-$(RM) cepod-stm-tof.bin cepod-stm-tof.elf cepod-stm-tof.list cepod-stm-tof.map default.size.stdout
 	-@echo ' '
 
-secondary-outputs: $(SIZE_OUTPUT) $(OBJDUMP_LIST)
+secondary-outputs: $(SIZE_OUTPUT) $(OBJDUMP_LIST) $(OBJCOPY_BIN)
 
 fail-specified-linker-script-missing:
 	@echo 'Error: Cannot find the specified linker script. Check the linker settings in the build configuration.'
