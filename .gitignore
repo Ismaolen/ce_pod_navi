@@ -1,4 +1,8 @@
 .metadata/
+.venv/
+.idea/
+build/
+.vscode/
 
 
 *.cyclo
