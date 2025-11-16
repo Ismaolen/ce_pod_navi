@@ -182,7 +182,7 @@ int main(void)
 
 
 
-  rotate_in_place_deg_blocking(180.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
+  rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
 
   // ab hier läuft die normale Hauptschleife (steht jetzt)
 

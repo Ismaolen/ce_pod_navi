@@ -167,7 +167,16 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
   if (GPIO_Pin == SYNC_IN_Pin) {
     // sehr kurz: nur die shared volatile-Flag setzen
     sync_start_flag = 1;
+    return;
     // fertig — ISR beendet sich schnell
+  }
+
+  /* ToF-INT liegt auf PC13 laut .ioc */
+  if (GPIO_Pin == S1_INT_Pin) {
+    /* TIM2 zählt in 1 µs; Zeitstempel aus Counter lesen */
+    uint32_t t_int_us = __HAL_TIM_GET_COUNTER(&htim2);
+    /*smi_dbg_raw("HAL_GPIO_EXTI_Callback\n\r");*/
+    sensor_min_on_tof_int(t_int_us);
   }
 }
 
@@ -252,22 +261,22 @@ int main(void)
 
 
 
-  // Encoder-Konfiguration
-#define CNT_PER_360         5726u
-#define SAMPLE_MS           50u
-#define MA_WINDOW           1
+  /*// Encoder-Konfiguration
+#define CNT_PER_360         5726u         // Encoder-Counts pro 360°
+#define SAMPLE_MS           50u           // Abtastintervall in ms
+#define MA_WINDOW           1             // Moving-Average-Fenster (hier 1 = aus)
 // #define MA_WINDOW           5
-#define PRINT_MIN_DEG_STEP  1
-#define PRINT_MAX_PERIOD_MS 500u
+#define PRINT_MIN_DEG_STEP  1             // nur drucken, wenn sich Winkel >= 1° ändert
+#define PRINT_MAX_PERIOD_MS 500u          // spätestens alle 500ms drucken
 
 
-  static int64_t acc_counts_abs = 0;         // aufsummierte |Δcnt|
-  static int32_t d_hist[MA_WINDOW] = {0};
-  static uint8_t d_pos            = 0;
-  static float   edges_lp         = 0.0f;
+static int64_t acc_counts_abs = 0;         // aufsummierte |Δcnt| seit Start
+static int32_t d_hist[MA_WINDOW] = {0};
+static uint8_t d_pos            = 0;
+static float edges_lp         = 0.0f;
 
-  static uint32_t cnt_zero        = 0;       // Referenz-Count für deg_mod
-  static double   last_deg_abs    = 0.0;     // für Ausgabe-Delta
+static uint32_t cnt_zero        = 0;       // Referenz-Count für deg_mod
+static double last_deg_abs    = 0.0;      // letzter ausgegebener Winkel
 
 
 // --- einfache Winkelmessung ohne Richtung (nur Grad-Betrag seit Referenz) ---
@@ -283,8 +292,8 @@ last_deg_abs   = 0.0;
 uint32_t last_cnt = cnt_zero;
 bool     first    = true;
 
-// Einfacher Mess-Zustand: 0 = wartet auf Start, 1 = misst
-bool measuring = false;
+                                // Einfacher Mess-Zustand: 0 = wartet auf Start, 1 = misst
+bool measuring = false;        // wird per sync_start_flag gesteuert
 
 // MA / Filter-Init, falls global: d_hist[], d_pos, edges_lp müssen vorher deklariert sein
 for (uint8_t i = 0; i < MA_WINDOW; ++i) d_hist[i] = 0;
@@ -295,7 +304,7 @@ while (1) {
 
   uint32_t now_ms = HAL_GetTick();
   if ((now_ms - last_ms) < SAMPLE_MS) {
-    HAL_Delay(1);
+    // HAL_Delay(1);
     continue;
   }
   uint32_t dt_ms = now_ms - last_ms;
@@ -391,13 +400,105 @@ while (1) {
            (unsigned long)now_cnt,
            (double)dcnt_avg,
            (double)edges_lp);
-           */
+           #1#
     printf("[TOF] deg_abs=%lu°\r\n",
            (int32_t)deg_abs);
 
 
   }
-}
+}*/
+
+
+
+  // Encoder-Konfiguration
+#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
+
+  // kommt aus EXTI-ISR
+  int DEBUG_timing = 0;
+  // Aufsummierte |Δcnt| seit Start
+  static int64_t  acc_counts_abs = 0;
+  // Referenz-Count beim Start
+  static uint32_t cnt_zero       = 0;
+  // letzter gelesener Counter
+  static uint32_t last_cnt       = 0;
+
+  // void tof_encoder_loop(void)
+    // Initialzustand
+    cnt_zero       = __HAL_TIM_GET_COUNTER(&htim2);
+    last_cnt       = cnt_zero;
+    acc_counts_abs = 0;
+
+    bool measuring = false;
+    bool first     = true;
+  bool is_end = false;
+
+    while (1) {
+      DEBUG_timing++;
+
+      uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
+
+      // --- SYNC-Interrupt auswerten: Start/Ende der Messung ---
+      if (sync_start_flag) {
+        sync_start_flag = 0;  // Flag zurücksetzen
+
+        if (!measuring) {
+          // START einer neuen Messung
+          measuring     = true;
+          cnt_zero       = now_cnt;
+          last_cnt       = now_cnt;
+          acc_counts_abs = 0;
+          printf("[ENC] SYNC START -> MEASURING\r\n");
+        } else {
+          // ENDE der Messung
+          measuring = false;
+          double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+          printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
+          is_end = true;
+
+
+
+
+        }
+      }
+
+      // Δ (wrap-sicher, TIM2 = 32-bit)
+      int32_t dcnt = (int16_t)(now_cnt - last_cnt);
+      last_cnt = now_cnt;
+
+      // erstes gültiges Δ überspringen
+      if (first) {
+        first = false;
+        continue;
+      }
+
+      if (measuring) {
+        if (dcnt < 0) dcnt = -dcnt;
+        acc_counts_abs += (int64_t)dcnt;
+      }
+
+      // aktueller Winkelbetrag seit Start (ohne Richtung)
+      double deg_abs = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+
+
+
+      // einfache Ausgabe
+      if (DEBUG_timing == 50000) {
+        printf("[TOF] deg_abs=%.2f°\r\n", deg_abs);
+        DEBUG_timing = 0;
+
+
+      }
+    }
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -437,9 +538,10 @@ while (1) {
   (void)CDC_Transmit_FS((uint8_t*)"CDC OK\r\n", 8);
   HAL_Delay(100);
 
-
-
-
+  /* Nur TIM2-Basis starten (für µs-Zeitstempel im EXTI); KEIN IC-Start */
+  dbg("[TIM2] base start\r\n");
+  __HAL_TIM_SET_COUNTER(&htim2, 0);
+  HAL_TIM_Base_Start(&htim2);
 
   /* USB/CDC & CRC sind bereits per MX_* initialisiert */
 
@@ -670,10 +772,11 @@ static void MX_TIM2_Init(void)
   htim2.Instance = TIM2;
   htim2.Init.Prescaler = 0;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim2.Init.Period = 4294967295;
+  htim2.Init.Period = 65535;
+  // htim2.Init.Period = 4294967295;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-  sConfig.EncoderMode = TIM_ENCODERMODE_TI1;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI2;
   sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
   sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
   sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
@@ -701,15 +804,15 @@ static void MX_TIM2_Init(void)
   htim2.Init.Period = 4294967295;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-  sConfig.EncoderMode = TIM_ENCODERMODE_TI2;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI1;
   sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
   sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
   sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
-  sConfig.IC1Filter = 4;
+  sConfig.IC1Filter = 10;
   sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
   sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
   sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
-  sConfig.IC2Filter = 4;
+  sConfig.IC2Filter = 10;
   if (HAL_TIM_Encoder_Init(&htim2, &sConfig) != HAL_OK)
   {
     Error_Handler();
@@ -722,9 +825,6 @@ static void MX_TIM2_Init(void)
   }
   */
 
-
-
-  // sConfig.EncoderMode = TIM_ENCODERMODE_TI2; // user changes
   /* USER CODE END TIM2_Init 2 */
 
 }
