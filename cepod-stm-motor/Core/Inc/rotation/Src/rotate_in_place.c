@@ -19,27 +19,6 @@
 
 
 
-void timer6_start_free_running(void)
-{
-  HAL_TIM_Base_Start(&htim6); // TIM6->CNT läuft jetzt
-}
-
-// Blocking delay in microseconds (TIM6 tick = 1 us)
-void tim6_delay_us(uint32_t us)
-{
-  uint32_t start = TIM6->CNT;
-  while ((uint32_t)(TIM6->CNT - start) < us) {
-    __NOP(); // busy-wait; Interrupts bleiben aktiv
-  }
-}
-
-// Blocking delay in ms
-void tim6_delay_ms(uint32_t ms)
-{
-  while (ms--) tim6_delay_us(1000);
-}
-
-
 
 
 

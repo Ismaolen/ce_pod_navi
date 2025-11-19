@@ -65,8 +65,20 @@
 #include "main.h"
 
 
+
 extern I2C_HandleTypeDef 	hi2c1;
 #define VL53_I2C_TIMEOUT_MS   (5000U)
+
+
+static void tim6_delay_ms_local(uint32_t ms)
+{
+	// Falls TIM5 auf 1 MHz läuft (1 tick = 1 us):
+	while (ms--) {
+		uint32_t start = TIM5->CNT;
+		while ((uint32_t)(TIM5->CNT - start) < 1000u) { __NOP(); }
+	}
+}
+
 
 uint8_t VL53L5CX_RdByte(
 		VL53L5CX_Platform *p_platform,
@@ -145,20 +157,16 @@ uint8_t VL53L5CX_Reset_Sensor(VL53L5CX_Platform *p_platform) {
 
 	/* Power OFF (reset sequence) */
 	HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_RESET);
-	HAL_Delay(100);
-	VL53L5CX_WaitMs(p_platform, 50);
+	VL53L5CX_WaitMs(p_platform, 100);
 
 	HAL_GPIO_WritePin(S1_LPN_GPIO_Port,   S1_LPN_Pin,   GPIO_PIN_RESET);
-	HAL_Delay(100);
-	VL53L5CX_WaitMs(p_platform, 50);
+	VL53L5CX_WaitMs(p_platform, 100);
 
 	/* Power ON + wake LPN */
 	HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_SET);
-	HAL_Delay(100);
-	VL53L5CX_WaitMs(p_platform, 50);
+	VL53L5CX_WaitMs(p_platform, 100);
 
 	HAL_GPIO_WritePin(S1_LPN_GPIO_Port,   S1_LPN_Pin,   GPIO_PIN_SET);
-	HAL_Delay(100);
 	VL53L5CX_WaitMs(p_platform, 100);
 
 	return 0u;
@@ -187,7 +195,8 @@ uint8_t VL53L5CX_WaitMs(
 		VL53L5CX_Platform *p_platform,
                uint32_t TimeMs)
 {
-	HAL_Delay(TimeMs);
+	// HAL_Delay(TimeMs);
+	tim6_delay_ms_local(TimeMs);
 	return 0;
 }
 

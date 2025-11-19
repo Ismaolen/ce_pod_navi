@@ -49,7 +49,7 @@
 I2C_HandleTypeDef hi2c1;
 
 TIM_HandleTypeDef htim2;
-TIM_HandleTypeDef htim6;
+TIM_HandleTypeDef htim5;
 
 /* USER CODE BEGIN PV */
 
@@ -60,7 +60,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_I2C1_Init(void);
-static void MX_TIM6_Init(void);
+static void MX_TIM5_Init(void);
 /* USER CODE BEGIN PFP */
 
 #include "usbd_cdc_if.h"
@@ -69,23 +69,16 @@ static void MX_TIM6_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-static uint8_t cdc_send_blocking_chunked(const uint8_t *buf, uint16_t len)
+
+
+
+static void tim6_delay_ms_local(uint32_t ms)
 {
-  const uint16_t mtu = 64; // CDC_DATA_FS_MAX_PACKET_SIZE
-  while (len) {
-    uint16_t chunk = (len > mtu) ? mtu : len;
-
-    while (CDC_Transmit_FS((uint8_t*)buf, chunk) == USBD_BUSY) {
-      // kurz atmen, während USB sendet
-      // optional: sensor_min_process();
-      HAL_Delay(1);
-    }
-
-
-    buf += chunk;
-    len -= chunk;
+  // Falls TIM5 auf 1 MHz läuft (1 tick = 1 us):
+  while (ms--) {
+    uint32_t start = TIM5->CNT;
+    while ((uint32_t)(TIM5->CNT - start) < 1000u) { __NOP(); }
   }
-  return 0;
 }
 
 
@@ -98,7 +91,7 @@ static inline void dbg(const char *s)
   // kurze Busy-Entzerrung (max ~50ms)
   for (int i = 0; i < 50; ++i) {
     if (CDC_Transmit_FS((uint8_t*)s, (uint16_t)strlen(s)) == (uint8_t)USBD_OK) return;
-    HAL_Delay(1);
+    tim6_delay_ms_local(1);
   }
 }
 
@@ -107,45 +100,81 @@ int _write(int file, char *ptr, int len) {
 }
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-static void tim6_delay_ms_local(uint32_t ms)
-{
-  // Falls TIM6 auf 1 MHz läuft (1 tick = 1 us):
-  while (ms--) {
-    uint32_t start = TIM6->CNT;
-    while ((uint32_t)(TIM6->CNT - start) < 1000u) { __NOP(); }
+int8_t timer_init() {
+  printf("__HAL_TIM_SET_COUNTER erfolgreich: %d, %s\n\r", __LINE__, __FUNCTION__);
+  HAL_StatusTypeDef tim_status = HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);   // X4-Decoder läuft jetzt. :contentReference[oaicite:0]{index=0}
+  if (tim_status == HAL_ERROR) {
+    printf("HAL_TIM_Encoder_Start HAL_ERROR: %d, %s\n\r", __LINE__, __FUNCTION__);
+    while (1) {
+      printf("HAL_TIM_Encoder_Start HAL_ERROR: %d, %s\n\r", __LINE__, __FUNCTION__);
+      HAL_Delay(500);
+    }
   }
+  __HAL_TIM_SET_COUNTER(&htim2, 0);
+  // HAL_Delay(1000);
+
+  printf("HAL_TIM2_Encoder_Start erfolgreich: %d, %s\n\r", __LINE__, __FUNCTION__);
+
+  // TIM5 als 32-bit µs-Zeitbasis starten (PSC=169 bei 170MHz → 1MHz)
+  __HAL_TIM_SET_COUNTER(&htim5, 0);
+  if (HAL_TIM_Base_Start(&htim5) != HAL_OK) {
+    return false;
+  }
+
+
 }
+
+int32_t tof_init() {
+  /* kurz: Power OFF (reset sequence) */
+  dbg("[RST] OFF\r\n");
+  HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_RESET);
+  HAL_Delay(100);
+  HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_RESET);
+  HAL_Delay(100);
+  HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_SET);
+  HAL_Delay(200);
+
+  /* Power ON + wake LPN */
+  dbg("[RST] ON\r\n");
+  HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_SET);
+  HAL_Delay(200);
+
+  dbg("[SMI] init\r\n");
+  sensor_min_init();
+
+  sensor_min_set_output_mask(
+        SENSOR_MIN_F_DISTANCE_MM
+      | SENSOR_MIN_F_TARGET_STATUS
+      | SENSOR_MIN_F_RANGE_SIGMA_MM
+      | SENSOR_MIN_F_SIGNAL_PER_SPAD
+      | SENSOR_MIN_F_AMBIENT_PER_SPAD
+      | SENSOR_MIN_F_NB_SPADS_ENABLED
+      | SENSOR_MIN_F_REFLECTANCE
+  );
+
+  /* ToF/ULD initialisieren – Retry/Recover bei Fehler */
+  int retry = 0;
+  for (; retry < 3; ++retry) {
+    dbg("[TOF] try\r\n");
+    if (sensor_min_tof_init()) {
+      dbg("[TOF] ok\r\n");
+      break;  /* Erfolg */
+    }
+    dbg("[TOF] err,recover\r\n");
+    (void)sensor_min_try_recover();
+    HAL_Delay(10);
+  }
+
+  char m[32];
+  snprintf(m, sizeof(m), "[POST] st=%d\r\n", (int)sensor_min_state());
+  dbg(m);   // sollte 2 (CONFIG) sein
+  if (retry == 3) {
+    dbg("[TOF] FATAL\r\n");
+    Error_Handler();
+  }
+  return 0;
+}
+
 
 // global: Count an der Stelle, wo Start-Gap erkannt wurde
 uint32_t enc_sync_zero = 0;
@@ -170,14 +199,73 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
     return;
     // fertig — ISR beendet sich schnell
   }
+}
 
-  /* ToF-INT liegt auf PC13 laut .ioc */
-  if (GPIO_Pin == S1_INT_Pin) {
-    /* TIM2 zählt in 1 µs; Zeitstempel aus Counter lesen */
-    uint32_t t_int_us = __HAL_TIM_GET_COUNTER(&htim2);
-    /*smi_dbg_raw("HAL_GPIO_EXTI_Callback\n\r");*/
-    sensor_min_on_tof_int(t_int_us);
+
+
+
+
+static uint8_t cdc_send_blocking_chunked(const uint8_t *buf, uint16_t len)
+{
+  const uint16_t mtu = 64; // CDC_DATA_FS_MAX_PACKET_SIZE
+  while (len) {
+    uint16_t chunk = (len > mtu) ? mtu : len;
+
+    while (CDC_Transmit_FS((uint8_t*)buf, chunk) == USBD_BUSY) {
+      // kurz atmen, während USB sendet
+      // optional: sensor_min_process();
+      //HAL_Delay(1);
+    }
+
+
+    buf += chunk;
+    len -= chunk;
   }
+  return 0;
+}
+
+
+// optional: Warte-Helfer bis USB konfiguriert
+static inline void wait_usb_configured(void)
+{
+  extern USBD_HandleTypeDef hUsbDeviceFS;
+  // max ~2s warten, dann trotzdem weiter
+  uint32_t t0 = HAL_GetTick();
+  while (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED) {
+    if ((HAL_GetTick() - t0) > 2000u) break;
+    tim6_delay_ms_local(10);
+  }
+}
+
+bool tof_usb_preinit(void)
+{
+
+  __HAL_TIM_SET_COUNTER(&htim5, 0);
+
+
+  // Minimal-ToF-Modul initialisieren (reiner Polling-Betrieb)
+  sensor_min_init();
+
+  // Feldauswahl: Distanz + Status (leicht) — beliebig erweiterbar
+  sensor_min_set_output_mask(
+      SENSOR_MIN_F_DISTANCE_MM |
+      SENSOR_MIN_F_TARGET_STATUS
+       | SENSOR_MIN_F_SIGNAL_PER_SPAD
+       | SENSOR_MIN_F_AMBIENT_PER_SPAD
+       | SENSOR_MIN_F_RANGE_SIGMA_MM
+       | SENSOR_MIN_F_NB_SPADS_ENABLED
+       | SENSOR_MIN_F_REFLECTANCE
+  );
+
+  // VL53L5CX konfigurieren & Ranging starten (blocking, ohne DMA)
+  if (!sensor_min_tof_init()) {
+    return false;
+  }
+
+  // (Optional) kurz warten, bis USB bereit (nur Komfort)
+  wait_usb_configured();
+
+  return true;
 }
 
 
@@ -228,185 +316,40 @@ int main(void)
   MX_TIM2_Init();
   MX_USB_Device_Init();
   MX_I2C1_Init();
-  MX_TIM6_Init();
+  MX_TIM5_Init();
   /* USER CODE BEGIN 2 */
 
 
+
+  timer_init();
+
   dbg("[INFO] Start-STM-Sensor\n\r");
-  HAL_Delay(1000);
-
-  // --- nach MX_Init() und TIM2-Init ---
+  tim6_delay_ms_local(50);
 
 
+  /* kurz: Power OFF (reset sequence) */
+  dbg("[RST] OFF\r\n");
+  HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_RESET);
+  tim6_delay_ms_local(100);
+  HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_RESET);
+  tim6_delay_ms_local(100);
+  HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_SET);
+  tim6_delay_ms_local(100);
 
-  printf("__HAL_TIM_SET_COUNTER erfolgreich: %d, %s\n\r", __LINE__, __FUNCTION__);
-  HAL_StatusTypeDef tim_status = HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);   // X4-Decoder läuft jetzt. :contentReference[oaicite:0]{index=0}
-  if (tim_status == HAL_ERROR) {
-    printf("HAL_TIM_Encoder_Start HAL_ERROR: %d, %s\n\r", __LINE__, __FUNCTION__);
-    while (1) {
-      printf("HAL_TIM_Encoder_Start HAL_ERROR: %d, %s\n\r", __LINE__, __FUNCTION__);
-      HAL_Delay(500);
-    }
-  }
-  __HAL_TIM_SET_COUNTER(&htim2, 0);
-  HAL_Delay(1000);
-
-  printf("HAL_TIM_Encoder_Start erfolgreich: %d, %s\n\r", __LINE__, __FUNCTION__);
+  /* Power ON + wake LPN */
+  dbg("[RST] ON\r\n");
+  HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_SET);
+  tim6_delay_ms_local(100);
 
 
 
-
-  HAL_TIM_Base_Start(&htim6);
-
-
-
-
-  /*// Encoder-Konfiguration
-#define CNT_PER_360         5726u         // Encoder-Counts pro 360°
-#define SAMPLE_MS           50u           // Abtastintervall in ms
-#define MA_WINDOW           1             // Moving-Average-Fenster (hier 1 = aus)
-// #define MA_WINDOW           5
-#define PRINT_MIN_DEG_STEP  1             // nur drucken, wenn sich Winkel >= 1° ändert
-#define PRINT_MAX_PERIOD_MS 500u          // spätestens alle 500ms drucken
-
-
-static int64_t acc_counts_abs = 0;         // aufsummierte |Δcnt| seit Start
-static int32_t d_hist[MA_WINDOW] = {0};
-static uint8_t d_pos            = 0;
-static float edges_lp         = 0.0f;
-
-static uint32_t cnt_zero        = 0;       // Referenz-Count für deg_mod
-static double last_deg_abs    = 0.0;      // letzter ausgegebener Winkel
-
-
-// --- einfache Winkelmessung ohne Richtung (nur Grad-Betrag seit Referenz) ---
-
-uint32_t last_ms  = HAL_GetTick();
-uint32_t last_prn = last_ms;
-
-// Referenz & Akkumulatoren initialisieren
-cnt_zero       = __HAL_TIM_GET_COUNTER(&htim2);
-acc_counts_abs = 0;
-last_deg_abs   = 0.0;
-
-uint32_t last_cnt = cnt_zero;
-bool     first    = true;
-
-                                // Einfacher Mess-Zustand: 0 = wartet auf Start, 1 = misst
-bool measuring = false;        // wird per sync_start_flag gesteuert
-
-// MA / Filter-Init, falls global: d_hist[], d_pos, edges_lp müssen vorher deklariert sein
-for (uint8_t i = 0; i < MA_WINDOW; ++i) d_hist[i] = 0;
-d_pos   = 0;
-edges_lp = 0.0f;
-
-while (1) {
-
-  uint32_t now_ms = HAL_GetTick();
-  if ((now_ms - last_ms) < SAMPLE_MS) {
-    // HAL_Delay(1);
-    continue;
-  }
-  uint32_t dt_ms = now_ms - last_ms;
-  last_ms = now_ms;
-
-  uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
-
-  // --- SYNC-Interrupt auswerten: Start/Ende der Messung ---
-  if (sync_start_flag) {
-    // Flag zurücksetzen (damit der nächste Puls wieder erkannt wird)
-    sync_start_flag = 0;
-
-    if (!measuring) {
-      // *** START einer neuen Messung ***
-      measuring     = true;
-
-      // Referenz und Zähler zurücksetzen
-      cnt_zero       = now_cnt;
-      last_cnt       = now_cnt;
-      acc_counts_abs = 0;
-      last_deg_abs   = 0.0;
-
-      // Filter-Fenster „frisch“ machen, damit edges_lp sauber startet
-      for (uint8_t i = 0; i < MA_WINDOW; ++i) d_hist[i] = 0;
-      d_pos   = 0;
-      edges_lp = 0.0f;
-
-      printf("[ENC] SYNC START -> MEASURING\r\n");
-    } else {
-      // *** ENDE der Messung ***
-      measuring = false;
-
-      // An dieser Stelle bleibt acc_counts_abs eingefroren.
-      double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
-      printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
-    }
+  if (!tof_usb_preinit()) {
+    dbg("[INFO] tof_usb_preinit Fehlgeschlagen\n\r");
   }
 
-  // Δ wrap-sicher (TIM2 = 32-bit)
-  int32_t dcnt_raw = (int32_t)(now_cnt - last_cnt);
-  last_cnt = now_cnt;
-
-  if (first) {
-    // erstes echtes Sample überspringen (kein gültiges dcnt)
-    first = false;
-    continue;
-  }
-
-  // --- Winkel: IMMER aus dcnt_raw, aber nur im Messfenster aufsummieren ---
-  int32_t dcnt_abs = (dcnt_raw < 0) ? -dcnt_raw : dcnt_raw;
-  if (measuring) {
-    acc_counts_abs += (int64_t)dcnt_abs;
-  }
-
-  // --- edges/s nur als Info (gefiltert) ---
-  int32_t dcnt_filt = dcnt_raw;
-  const int32_t NOISE_THRESH_CNT = 2;
-  if (dcnt_filt > -NOISE_THRESH_CNT && dcnt_filt < NOISE_THRESH_CNT) {
-    dcnt_filt = 0;
-  }
-
-  // Moving Average auf Δ (mit Vorzeichen, nur für edges/s)
-  d_hist[d_pos] = dcnt_filt;
-  d_pos = (uint8_t)((d_pos + 1) % MA_WINDOW);
-  int32_t dsum = 0;
-  for (uint8_t i = 0; i < MA_WINDOW; ++i) dsum += d_hist[i];
-  float dcnt_avg = (float)dsum / (float)MA_WINDOW;
-
-  // edges/s (geglättet) + IIR (rein informativ)
-  float dt_s    = (float)dt_ms * 1e-3f;
-  float edges_ps = dcnt_avg / dt_s;
-  const float alpha = 0.3f;
-  edges_lp += alpha * (edges_ps - edges_lp);
-
-  // --- Winkelbetrag seit Referenz (ohne Richtung!) ---
-  double deg_abs = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
-
-  // Optional: wenn eine aktuelle Mod-Position gewünscht:
-  // uint32_t rel_cnt = (uint32_t)(now_cnt - cnt_zero);
-  // double deg_mod = fmod((double)rel_cnt * 360.0 / (double)CNT_PER_360, 360.0);
-  // if (deg_mod < 0.0) deg_mod += 360.0;
-
-  bool do_print = (fabs(deg_abs - last_deg_abs) >= (double)PRINT_MIN_DEG_STEP)
-                  || ((now_ms - last_prn) >= PRINT_MAX_PERIOD_MS);
-
-  if (do_print) {
-    last_prn     = now_ms;
-    last_deg_abs = deg_abs;
-
-    /*
-    printf("[ENC] deg_abs=%.2f°  cnt=%lu  d_avg=%.1f  edges/s=%+.1f\r\n",
-           deg_abs,
-           (unsigned long)now_cnt,
-           (double)dcnt_avg,
-           (double)edges_lp);
-           #1#
-    printf("[TOF] deg_abs=%lu°\r\n",
-           (int32_t)deg_abs);
 
 
-  }
-}*/
+
 
 
 
@@ -422,132 +365,125 @@ while (1) {
   // letzter gelesener Counter
   static uint32_t last_cnt       = 0;
 
-  // void tof_encoder_loop(void)
-    // Initialzustand
-    cnt_zero       = __HAL_TIM_GET_COUNTER(&htim2);
-    last_cnt       = cnt_zero;
-    acc_counts_abs = 0;
 
-    bool measuring = false;
-    bool first     = true;
+
+  // void tof_encoder_loop(void)
+  // Initialzustand
+  cnt_zero       = __HAL_TIM_GET_COUNTER(&htim2);
+  last_cnt       = cnt_zero;
+  acc_counts_abs = 0;
+
+  bool measuring = false;
+  bool first     = true;
   bool is_end = false;
 
-    while (1) {
-      DEBUG_timing++;
+  while (1) {
+    DEBUG_timing++;
 
-      uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
+    uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
 
-      // --- SYNC-Interrupt auswerten: Start/Ende der Messung ---
-      if (sync_start_flag) {
-        sync_start_flag = 0;  // Flag zurücksetzen
+    // --- SYNC-Interrupt auswerten: Start/Ende der Messung ---
+    if (sync_start_flag) {
 
-        if (!measuring) {
-          // START einer neuen Messung
-          measuring     = true;
-          cnt_zero       = now_cnt;
-          last_cnt       = now_cnt;
-          acc_counts_abs = 0;
-          printf("[ENC] SYNC START -> MEASURING\r\n");
-        } else {
-          // ENDE der Messung
-          measuring = false;
-          double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
-          printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
-          is_end = true;
+      sync_start_flag = 0;  // Flag zurücksetzen
+      DEBUG_timing = 0;
 
+      if (!measuring) {
+        // START einer neuen Messung
+        measuring     = true;
+        cnt_zero       = now_cnt;
+        last_cnt       = now_cnt;
+        acc_counts_abs = 0;
+        printf("[ENC] SYNC START -> MEASURING\r\n");
+        is_end = false;
 
+        start_rang();
 
-
-        }
-      }
-
-      // Δ (wrap-sicher, TIM2 = 32-bit)
-      int32_t dcnt = (int16_t)(now_cnt - last_cnt);
-      last_cnt = now_cnt;
-
-      // erstes gültiges Δ überspringen
-      if (first) {
-        first = false;
-        continue;
-      }
-
-      if (measuring) {
-        if (dcnt < 0) dcnt = -dcnt;
-        acc_counts_abs += (int64_t)dcnt;
-      }
-
-      // aktueller Winkelbetrag seit Start (ohne Richtung)
-      double deg_abs = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
-
-
-
-      // einfache Ausgabe
-      if (DEBUG_timing == 50000) {
-        printf("[TOF] deg_abs=%.2f°\r\n", deg_abs);
+      } else {
         DEBUG_timing = 0;
-
-
+        // ENDE der Messung
+        measuring = false;
+        double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+        printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
+        is_end = true;
+        stop_rang();
       }
     }
 
+    // Δ (wrap-sicher, TIM2 = 32-bit)
+    int32_t dcnt = (int16_t)(now_cnt - last_cnt);
+    last_cnt = now_cnt;
+
+    // erstes gültiges Δ überspringen
+    if (first) {
+      first = false;
+      goto TOF_POLL_SEND; // erstes Δ überspringen, aber ToF trotzdem pollen/senden
+      // continue;
+    }
+
+    if (measuring) {
+      if (dcnt < 0) dcnt = -dcnt;
+      acc_counts_abs += (int64_t)dcnt;
+    }
+
+    // aktueller Winkelbetrag seit Start (ohne Richtung)
+    //double deg_abs = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+
+
+
+    /*
+    // einfache Ausgabe
+    if (DEBUG_timing == 50000) {
+    //  printf("[TOF] deg_abs=%.2f°\r\n", deg_abs);
+      DEBUG_timing = 0;
+
+
+    }
+    */
 
 
 
 
 
+  if (!is_end && DEBUG_timing == 100) {
+    TOF_POLL_SEND:
+    // ------------------------- ToF: pollen + senden --------------------------
+    // Winkel*100 aus vorhandenem Wert ableiten – KEINE weitere Logik.
+    // const uint16_t angle_x100 = (uint16_t)(deg_abs * 100.0 + 0.5);
+    const double angle_x100 =
+        (uint16_t)(( (uint64_t)acc_counts_abs * 36000u ) / (uint64_t)CNT_PER_360);
+    // 1) Einmal pollen (DataReady → Fetch → Frame in internen Ring)
+    (void)sensor_min_poll(angle_x100);
 
+    // 2) Alles, was fertig ist, sofort über USB schicken (Chunked 64B)
+    sensor_min_frame_t pkt;
+    while (sensor_min_pop_packet(&pkt)) {
+      (void)cdc_send_blocking_chunked((const uint8_t*)&pkt, (uint16_t)sizeof(pkt));
+    }
+    DEBUG_timing = 0;
 
-
-
-
-
-
-  /* ========================= Stelle 1: Bring-up/Init ========================= */
-
-  /* kurz: Power OFF (reset sequence) */
-  dbg("[RST] OFF\r\n");
-  HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_RESET);
-  HAL_Delay(100);
-  HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_RESET);
-  HAL_Delay(100);
-  HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_SET);
-  HAL_Delay(200);
-
-
-  /* Power ON + wake LPN */
-  dbg("[RST] ON\r\n");
-  HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_SET);
-  HAL_Delay(200);
-
-  /* USB warten */
-  dbg("[USB] wait cfg\r\n");
-  HAL_Delay(4000);
-  extern USBD_HandleTypeDef hUsbDeviceFS;
-  /* Warten, bis die CDC-Schnittstelle konfiguriert ist (max. ~3 s) */
-  uint32_t t0 = HAL_GetTick();
-  while (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED) {
-    if ((HAL_GetTick() - t0) > 3000u) break;
+    // -------------------- Ende der minimalen ToF-Integration ------------------
   }
-  if (hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED) {
-    dbg("[USB] OK\r\n");
-  } else {
-    dbg("[USB] TIMEOUT\r\n");
+
+
+
   }
 
-  /* Einmaliger Probe-Text → verifiziert, dass Minicom am richtigen Port hängt */
-  (void)CDC_Transmit_FS((uint8_t*)"CDC OK\r\n", 8);
-  HAL_Delay(100);
 
-  /* Nur TIM2-Basis starten (für µs-Zeitstempel im EXTI); KEIN IC-Start */
-  dbg("[TIM2] base start\r\n");
-  __HAL_TIM_SET_COUNTER(&htim2, 0);
-  HAL_TIM_Base_Start(&htim2);
 
-  /* USB/CDC & CRC sind bereits per MX_* initialisiert */
 
-  dbg("[SMI] init\r\n");
-  sensor_min_init();
 
+
+
+
+
+
+
+
+
+
+
+  /*
   sensor_min_set_output_mask(
         SENSOR_MIN_F_DISTANCE_MM
       | SENSOR_MIN_F_TARGET_STATUS
@@ -557,27 +493,6 @@ while (1) {
       | SENSOR_MIN_F_NB_SPADS_ENABLED
       | SENSOR_MIN_F_REFLECTANCE
   );
-
-  /* ToF/ULD initialisieren – Retry/Recover bei Fehler */
-  int retry = 0;
-  for (; retry < 3; ++retry) {
-    dbg("[TOF] try\r\n");
-    if (sensor_min_tof_init()) {
-      dbg("[TOF] ok\r\n");
-      break;  /* Erfolg */
-    }
-    dbg("[TOF] err,recover\r\n");
-    (void)sensor_min_try_recover();
-    HAL_Delay(10);
-  }
-
-  char m[32];
-  snprintf(m, sizeof(m), "[POST] st=%d\r\n", (int)sensor_min_state());
-  dbg(m);   // sollte 2 (CONFIG) sein
-  if (retry == 3) {
-    dbg("[TOF] FATAL\r\n");
-    Error_Handler();
-  }
 
 
   /* USER CODE END 2 */
@@ -589,48 +504,6 @@ while (1) {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-
-    /* ========================= Stelle 2: Main-Loop/Tx ========================== */
-    {
-      static sensor_min_frame_t pkt;
-
-      /* Debug-Zähler/Herzschlag */
-      static uint32_t last_pkt_ms = 0;
-      static uint32_t last_hb_ms  = 0;
-      static uint32_t tx_cnt      = 0;
-
-      /* 1) ALLE INT-Events verarbeiten (nicht nur eins!) */
-      /*int proc_count = 0;
-      while (proc_count < 10) { /* max 10 Iterationen pro Loop #1#
-        sensor_min_process();
-        proc_count++;
-        /* Wenn keine Events mehr da sind, bricht process intern ab #1#
-      }*/
-      sensor_min_process();
-
-      /* 2) alle fertigen Frames holen und per USB senden (ohne CRC) */
-      while (sensor_min_pop_packet(&pkt)) {
-        /* direkt die Payload senden, chunked in 64-Byte */
-        cdc_send_blocking_chunked((const uint8_t *)&pkt, (uint16_t)sizeof(pkt));
-
-        last_pkt_ms = HAL_GetTick();
-      }
-
-      /* nur recovern, wenn der State wirklich ERROR ist */
-      const sensor_min_error_t err = sensor_min_last_error();
-      const sensor_min_state_t st  = sensor_min_state();
-      if (st == SENSOR_MIN_STATE_ERROR && err != SENSOR_MIN_ERR_NONE) {
-        /*dbg("[ERR] recover\r\n");*/
-        (void)sensor_min_try_recover();
-      }
-
-      /*/* 4) Heartbeat, wenn >1s keine Pakete #1#
-      const uint32_t now = HAL_GetTick();
-      if ((now - last_pkt_ms) > 1000u && (now - last_hb_ms) > 1000u) {
-        dbg("[HB] nopkt\r\n");
-        last_hb_ms = now;
-      }*/
-    }
 
   }
   /* USER CODE END 3 */
@@ -772,8 +645,7 @@ static void MX_TIM2_Init(void)
   htim2.Instance = TIM2;
   htim2.Init.Prescaler = 0;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim2.Init.Period = 65535;
-  // htim2.Init.Period = 4294967295;
+  htim2.Init.Period = 4294967295;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   sConfig.EncoderMode = TIM_ENCODERMODE_TI2;
@@ -796,15 +668,19 @@ static void MX_TIM2_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN TIM2_Init 2 */
+  // wenn nicht sConfig.EncoderMode = TIM_ENCODERMODE_TI1; dann TIM_ENCODERMODE_TI2 und ch1 und ch2 umtauschen
+  // sConfig.EncoderMode = TIM_ENCODERMODE_TI2;
+
 
   /*
   htim2.Instance = TIM2;
   htim2.Init.Prescaler = 0;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim2.Init.Period = 4294967295;
+  htim2.Init.Period = 65535;
+  // htim2.Init.Period = 4294967295;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-  sConfig.EncoderMode = TIM_ENCODERMODE_TI1;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI2;
   sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
   sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
   sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
@@ -830,40 +706,47 @@ static void MX_TIM2_Init(void)
 }
 
 /**
-  * @brief TIM6 Initialization Function
+  * @brief TIM5 Initialization Function
   * @param None
   * @retval None
   */
-static void MX_TIM6_Init(void)
+static void MX_TIM5_Init(void)
 {
 
-  /* USER CODE BEGIN TIM6_Init 0 */
+  /* USER CODE BEGIN TIM5_Init 0 */
 
-  /* USER CODE END TIM6_Init 0 */
+  /* USER CODE END TIM5_Init 0 */
 
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
   TIM_MasterConfigTypeDef sMasterConfig = {0};
 
-  /* USER CODE BEGIN TIM6_Init 1 */
+  /* USER CODE BEGIN TIM5_Init 1 */
 
-  /* USER CODE END TIM6_Init 1 */
-  htim6.Instance = TIM6;
-  htim6.Init.Prescaler = 169;
-  htim6.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim6.Init.Period = 65535;
-  htim6.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-  if (HAL_TIM_Base_Init(&htim6) != HAL_OK)
+  /* USER CODE END TIM5_Init 1 */
+  htim5.Instance = TIM5;
+  htim5.Init.Prescaler = 169;
+  htim5.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim5.Init.Period = 4294967295;
+  htim5.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim5.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim5) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim5, &sClockSourceConfig) != HAL_OK)
   {
     Error_Handler();
   }
   sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
   sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
-  if (HAL_TIMEx_MasterConfigSynchronization(&htim6, &sMasterConfig) != HAL_OK)
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim5, &sMasterConfig) != HAL_OK)
   {
     Error_Handler();
   }
-  /* USER CODE BEGIN TIM6_Init 2 */
+  /* USER CODE BEGIN TIM5_Init 2 */
 
-  /* USER CODE END TIM6_Init 2 */
+  /* USER CODE END TIM5_Init 2 */
 
 }
 

@@ -284,5 +284,6 @@ typedef struct {
 extern Odometry odo;
 
 
+void tim6_delay_ms(uint32_t ms);
 
 #endif

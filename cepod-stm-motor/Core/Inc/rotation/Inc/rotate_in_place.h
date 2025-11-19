@@ -37,7 +37,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
 
 
-
 /*
 // --- Einmal-Rotation auf der Stelle (blocking) -----------------------------
 static void rotate_in_place_deg_blocking2(const float deg, const float rate_deg_s,

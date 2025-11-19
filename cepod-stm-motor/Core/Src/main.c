@@ -127,14 +127,19 @@ int main(void)
   MX_TIM15_Init();
   MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
+
+
+  HAL_TIM_Base_Start(&htim6);
+
+
+  tim6_delay_ms(7000);
+
   UserDefInit();
 
 
   printf("\n\rCRC OK ✅\n\r");
   usb_tx_service();usb_tx_service();usb_tx_service();
-  HAL_Delay(3000);
 
-  // HAL_TIM_Base_Start(&htim6);
 
 
 
