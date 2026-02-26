@@ -132,7 +132,7 @@ int main(void)
   HAL_TIM_Base_Start(&htim6);
 
 
-  tim6_delay_ms(7000);
+  tim6_delay_ms(5000);
 
   UserDefInit();
 

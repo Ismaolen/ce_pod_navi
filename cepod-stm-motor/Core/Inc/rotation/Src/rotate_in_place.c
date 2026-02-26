@@ -92,7 +92,8 @@ static void encoder_ab_sim_update(uint32_t now_ms)
 
     // Feste Phasenlage: A führt B um 90° (Richtung egal)
     TIM15->CCR1 = 0u;
-    TIM15->CCR2 = (ARR + 1u) / 2u;
+    // 04_01_2026 TIM15->CCR2 = (ARR + 1u) / 2u;
+    TIM15->CCR2 = (ARR + 1u) / 2u; // 05_01_2026
 
 
 

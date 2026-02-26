@@ -157,17 +157,17 @@ uint8_t VL53L5CX_Reset_Sensor(VL53L5CX_Platform *p_platform) {
 
 	/* Power OFF (reset sequence) */
 	HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_RESET);
-	VL53L5CX_WaitMs(p_platform, 100);
+	VL53L5CX_WaitMs(p_platform, 200);
 
 	HAL_GPIO_WritePin(S1_LPN_GPIO_Port,   S1_LPN_Pin,   GPIO_PIN_RESET);
-	VL53L5CX_WaitMs(p_platform, 100);
+	VL53L5CX_WaitMs(p_platform, 200);
 
 	/* Power ON + wake LPN */
 	HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_SET);
-	VL53L5CX_WaitMs(p_platform, 100);
+	VL53L5CX_WaitMs(p_platform, 200);
 
 	HAL_GPIO_WritePin(S1_LPN_GPIO_Port,   S1_LPN_Pin,   GPIO_PIN_SET);
-	VL53L5CX_WaitMs(p_platform, 100);
+	VL53L5CX_WaitMs(p_platform, 200);
 
 	return 0u;
 }

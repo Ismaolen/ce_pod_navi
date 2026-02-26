@@ -54,6 +54,7 @@ extern "C" {
     SENSOR_MIN_F_DISTANCE_MM |    \
     SENSOR_MIN_F_TARGET_STATUS)
 
+#define SENSOR_MIN_ENABLE_THRESHOLDS 1
 /* ============================ 4) öffentliche Typen ========================= */
 /** Zustandsautomat der Minimal-Implementierung. */
 typedef enum {

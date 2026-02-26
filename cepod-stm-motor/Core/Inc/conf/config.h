@@ -9,7 +9,7 @@
 
 // CONFIG
 // *** EINMALIGE 360°-Rotation, sehr langsam (z.B. 1°/s) ***
-// Hinweis: 'cnt_per_360_m3' passt bei dir bereits (900). Wenn  das kalibrierst:
+// Hinweis: 'cnt_per_360_m3' passt bereits (900). Wenn  das kalibriert wird:
 // - größerer Wert = längere Drehung; kleinerer = kürzere.
 // const uint32_t cnt_per_360_m3 = 5726;
 extern const uint32_t cnt_per_360_m3;

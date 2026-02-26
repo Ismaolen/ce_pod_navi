@@ -233,7 +233,7 @@ static inline void wait_usb_configured(void)
   uint32_t t0 = HAL_GetTick();
   while (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED) {
     if ((HAL_GetTick() - t0) > 2000u) break;
-    tim6_delay_ms_local(10);
+    tim6_delay_ms_local(100);
   }
 }
 
@@ -248,17 +248,19 @@ bool tof_usb_preinit(void)
 
   // Feldauswahl: Distanz + Status (leicht) — beliebig erweiterbar
   sensor_min_set_output_mask(
-      SENSOR_MIN_F_DISTANCE_MM |
-      SENSOR_MIN_F_TARGET_STATUS
-       | SENSOR_MIN_F_SIGNAL_PER_SPAD
-       | SENSOR_MIN_F_AMBIENT_PER_SPAD
-       | SENSOR_MIN_F_RANGE_SIGMA_MM
-       | SENSOR_MIN_F_NB_SPADS_ENABLED
-       | SENSOR_MIN_F_REFLECTANCE
+      SENSOR_MIN_F_DISTANCE_MM
+      // | SENSOR_MIN_F_TARGET_STATUS
+      // | SENSOR_MIN_F_SIGNAL_PER_SPAD
+      // | SENSOR_MIN_F_AMBIENT_PER_SPAD
+      // | SENSOR_MIN_F_RANGE_SIGMA_MM
+      // | SENSOR_MIN_F_NB_SPADS_ENABLED
+      // | SENSOR_MIN_F_REFLECTANCE
   );
 
   // VL53L5CX konfigurieren & Ranging starten (blocking, ohne DMA)
   if (!sensor_min_tof_init()) {
+    printf("\n\r[INFO] Sensor_min_tof_init Fehlgeschlagen %i, %s\n\r", __LINE__, __FUNCTION__);
+    dbg("Sensor_min_tof_init Fehlgeschlagen\n\r");
     return false;
   }
 
@@ -324,10 +326,11 @@ int main(void)
   timer_init();
 
   dbg("[INFO] Start-STM-Sensor\n\r");
-  tim6_delay_ms_local(50);
+  tim6_delay_ms_local(150);
 
 
-  /* kurz: Power OFF (reset sequence) */
+  /*
+  // kurz: Power OFF (reset sequence)
   dbg("[RST] OFF\r\n");
   HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_RESET);
   tim6_delay_ms_local(100);
@@ -336,10 +339,11 @@ int main(void)
   HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_SET);
   tim6_delay_ms_local(100);
 
-  /* Power ON + wake LPN */
+  // Power ON + wake LPN
   dbg("[RST] ON\r\n");
   HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_SET);
   tim6_delay_ms_local(100);
+  */
 
 
 
@@ -353,122 +357,304 @@ int main(void)
 
 
 
-  // Encoder-Konfiguration
-#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
-
-  // kommt aus EXTI-ISR
-  int DEBUG_timing = 0;
-  // Aufsummierte |Δcnt| seit Start
-  static int64_t  acc_counts_abs = 0;
-  // Referenz-Count beim Start
-  static uint32_t cnt_zero       = 0;
-  // letzter gelesener Counter
-  static uint32_t last_cnt       = 0;
 
 
 
-  // void tof_encoder_loop(void)
-  // Initialzustand
-  cnt_zero       = __HAL_TIM_GET_COUNTER(&htim2);
-  last_cnt       = cnt_zero;
-  acc_counts_abs = 0;
 
-  bool measuring = false;
-  bool first     = true;
-  bool is_end = false;
 
-  while (1) {
-    DEBUG_timing++;
 
-    uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
+int mood = 1;
+  if (mood == 1) {
+    // Encoder-Konfiguration
+// #define CNT_PER_360  5726u   // Encoder-Counts pro 360°
+#define CNT_PER_360  6226u   // Encoder-Counts pro 360°
+// #define CNT_PER_360  6450   // Encoder-Counts pro 360°
 
-    // --- SYNC-Interrupt auswerten: Start/Ende der Messung ---
-    if (sync_start_flag) {
+    // kommt aus EXTI-ISR
+    int DEBUG_timing = 0;
+    // Aufsummierte |Δcnt| seit Start
+    static int64_t  acc_counts_abs = 0;
+    // Referenz-Count beim Start
+    static uint32_t cnt_zero       = 0;
+    // letzter gelesener Counter
+    static uint32_t last_cnt       = 0;
 
-      sync_start_flag = 0;  // Flag zurücksetzen
-      DEBUG_timing = 0;
 
-      if (!measuring) {
-        // START einer neuen Messung
-        measuring     = true;
-        cnt_zero       = now_cnt;
-        last_cnt       = now_cnt;
-        acc_counts_abs = 0;
-        printf("[ENC] SYNC START -> MEASURING\r\n");
-        is_end = false;
+#define SCANS_PER_REV 360u
 
-        start_rang();
+    static uint32_t next_counts = 0;   // nächste Count-Schwelle, bei der wir ein Frame wollen
+    static uint32_t scan_idx    = 0;   // 0..359 (ein Frame pro Grad)
+    static uint32_t err_acc     = 0;   // Rest-Verteilung für 15/16 counts Schritte
 
-      } else {
+
+    static int64_t acc_counts = 0;   // signed
+
+
+
+
+
+    // void tof_encoder_loop(void)
+    // Initialzustand
+    cnt_zero       = __HAL_TIM_GET_COUNTER(&htim2);
+    last_cnt       = cnt_zero;
+    acc_counts_abs = 0;
+
+    bool measuring = false;
+    bool first     = true;
+    bool is_end = false;
+
+    while (1) {
+      DEBUG_timing++;
+
+      uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
+
+      // --- SYNC-Interrupt auswerten: Start/Ende der Messung ---
+      if (sync_start_flag) {
+
+        sync_start_flag = 0;  // Flag zurücksetzen
         DEBUG_timing = 0;
-        // ENDE der Messung
-        measuring = false;
-        double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
-        printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
-        is_end = true;
-        stop_rang();
+
+        if (!measuring) {
+          // START einer neuen Messung
+          measuring     = true;
+          cnt_zero       = now_cnt;
+          last_cnt       = now_cnt;
+          acc_counts_abs = 0;
+
+          scan_idx    = 0;
+
+          err_acc     = 0;
+
+
+
+          // 0° sofort auslösen (optional)
+          (void)sensor_min_poll((double)0);
+          sensor_min_frame_t pkt;
+          while (sensor_min_pop_packet(&pkt)) {
+            (void)cdc_send_blocking_chunked((const uint8_t*)&pkt, (uint16_t)sizeof(pkt));
+          }
+
+          // nächste Schwelle = erstes Grad
+          const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;
+          next_counts = base_step;   // statt 0
+          scan_idx = 1;              // weil 0° schon gemacht
+
+
+
+
+          printf("[ENC] SYNC START -> MEASURING\r\n");
+          is_end = false;
+
+          start_rang();
+
+        } else {
+          DEBUG_timing = 0;
+          // ENDE der Messung
+          measuring = false;
+          double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+          printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
+          is_end = true;
+          stop_rang();
+        }
       }
+
+      // Δ (wrap-sicher, TIM2 = 32-bit)
+      // int32_t dcnt = (int16_t)(now_cnt - last_cnt);
+      int32_t dcnt = (int32_t)(now_cnt - last_cnt);
+      last_cnt = now_cnt;
+      if (measuring) {
+        acc_counts += (int64_t)dcnt;   // KEIN abs!
+      }
+      // erstes gültiges Δ überspringen
+      if (first) {
+        first = false;
+        // goto TOF_POLL_SEND; // erstes Δ überspringen, aber ToF trotzdem pollen/senden
+        // continue;
+      }
+
+      if (measuring) {
+        if (dcnt < 0) dcnt = -dcnt;
+        acc_counts_abs += (int64_t)dcnt;
+      }
+
+      // aktueller Winkelbetrag seit Start (ohne Richtung)
+      //double deg_abs = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+
+
+
+      /*
+      // einfache Ausgabe
+      if (DEBUG_timing == 50000) {
+      //  printf("[TOF] deg_abs=%.2f°\r\n", deg_abs);
+        DEBUG_timing = 0;
+
+
+      }
+      */
+
+
+
+
+
+      if (measuring && !is_end) {
+
+        // Schrittweite in Counts, verteilt auf 360 Schritte:
+        const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;  // bei 5726 -> 15
+        const uint32_t rem_step  = CNT_PER_360 % SCANS_PER_REV;  // bei 5726 -> 326
+
+
+        // Wenn wir viel zu schnell drehen und mehrere Grad “überspringen”:
+        while (scan_idx < SCANS_PER_REV && (uint64_t)acc_counts_abs >= (uint64_t)next_counts) {
+
+          // genau 1 Frame pro Grad: 0..359
+          const uint16_t angle_x100 = (uint16_t)(scan_idx * 100u);
+
+          // 1) Poll mit festem Gradstempel
+          (void)sensor_min_poll((double)angle_x100);
+
+          // 2) alles fertige sofort rausschieben
+          sensor_min_frame_t pkt;
+          while (sensor_min_pop_packet(&pkt)) {
+            (void)cdc_send_blocking_chunked((const uint8_t*)&pkt, (uint16_t)sizeof(pkt));
+          }
+
+          // nächste Schwelle vorbereiten
+          scan_idx++;
+          next_counts += base_step;
+
+          // Rest gleichmäßig verteilen: 326 mal +1 Count extra über die Umdrehung
+          err_acc += rem_step;
+          if (err_acc >= SCANS_PER_REV) {
+            next_counts += 1;
+            err_acc -= SCANS_PER_REV;
+          }
+        }
+      }
+
+
     }
+  }
 
-    // Δ (wrap-sicher, TIM2 = 32-bit)
-    int32_t dcnt = (int16_t)(now_cnt - last_cnt);
-    last_cnt = now_cnt;
+  else if (mood == 2) {
 
-    // erstes gültiges Δ überspringen
-    if (first) {
-      first = false;
-      goto TOF_POLL_SEND; // erstes Δ überspringen, aber ToF trotzdem pollen/senden
-      // continue;
-    }
+    // Encoder-Konfiguration
+  #define CNT_PER_360  5726u   // Encoder-Counts pro 360°
 
-    if (measuring) {
-      if (dcnt < 0) dcnt = -dcnt;
-      acc_counts_abs += (int64_t)dcnt;
-    }
-
-    // aktueller Winkelbetrag seit Start (ohne Richtung)
-    //double deg_abs = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+    // kommt aus EXTI-ISR
+    int DEBUG_timing = 0;
+    // Aufsummierte |Δcnt| seit Start
+    static int64_t  acc_counts_abs = 0;
+    // Referenz-Count beim Start
+    static uint32_t cnt_zero       = 0;
+    // letzter gelesener Counter
+    static uint32_t last_cnt       = 0;
 
 
 
-    /*
-    // einfache Ausgabe
-    if (DEBUG_timing == 50000) {
-    //  printf("[TOF] deg_abs=%.2f°\r\n", deg_abs);
+    // void tof_encoder_loop(void)
+    // Initialzustand
+    cnt_zero       = __HAL_TIM_GET_COUNTER(&htim2);
+    last_cnt       = cnt_zero;
+    acc_counts_abs = 0;
+
+    bool measuring = false;
+    bool first     = true;
+    bool is_end = false;
+
+    while (1) {
+      DEBUG_timing++;
+
+      uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
+
+      // --- SYNC-Interrupt auswerten: Start/Ende der Messung ---
+      if (sync_start_flag) {
+
+        sync_start_flag = 0;  // Flag zurücksetzen
+        DEBUG_timing = 0;
+
+        if (!measuring) {
+          // START einer neuen Messung
+          measuring     = true;
+          cnt_zero       = now_cnt;
+          last_cnt       = now_cnt;
+          acc_counts_abs = 0;
+          printf("[ENC] SYNC START -> MEASURING\r\n");
+          is_end = false;
+
+          start_rang();
+
+        } else {
+          DEBUG_timing = 0;
+          // ENDE der Messung
+          measuring = false;
+          double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+          printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
+          is_end = true;
+          stop_rang();
+        }
+      }
+
+      // Δ (wrap-sicher, TIM2 = 32-bit)
+      int32_t dcnt = (int16_t)(now_cnt - last_cnt);
+      last_cnt = now_cnt;
+
+      // erstes gültiges Δ überspringen
+      if (first) {
+        first = false;
+        goto TOF_POLL_SEND; // erstes Δ überspringen, aber ToF trotzdem pollen/senden
+        // continue;
+      }
+
+      if (measuring) {
+        if (dcnt < 0) dcnt = -dcnt;
+        acc_counts_abs += (int64_t)dcnt;
+      }
+
+      // aktueller Winkelbetrag seit Start (ohne Richtung)
+      //double deg_abs = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+
+
+
+      /*
+      // einfache Ausgabe
+      if (DEBUG_timing == 50000) {
+      //  printf("[TOF] deg_abs=%.2f°\r\n", deg_abs);
+        DEBUG_timing = 0;
+
+
+      }
+      */
+
+
+
+
+
+    if (!is_end && DEBUG_timing == 500) {
+      TOF_POLL_SEND:
+      // ------------------------- ToF: pollen + senden --------------------------
+      // Winkel*100 aus vorhandenem Wert ableiten – KEINE weitere Logik.
+      // const uint16_t angle_x100 = (uint16_t)(deg_abs * 100.0 + 0.5);
+      //printf("\n\rDebug_Timing_erreicht\n\r");
+      const double angle_x100 =
+          (uint16_t)(( (uint64_t)acc_counts_abs * 36000u ) / (uint64_t)CNT_PER_360);
+      // 1) Einmal pollen (DataReady → Fetch → Frame in internen Ring)
+      (void)sensor_min_poll(angle_x100);
+
+      // 2) Alles, was fertig ist, sofort über USB schicken (Chunked 64B)
+      sensor_min_frame_t pkt;
+      while (sensor_min_pop_packet(&pkt)) {
+        (void)cdc_send_blocking_chunked((const uint8_t*)&pkt, (uint16_t)sizeof(pkt));
+      }
       DEBUG_timing = 0;
 
+      // -------------------- Ende der minimalen ToF-Integration ------------------
+    }
+
+
 
     }
-    */
-
-
-
-
-
-  if (!is_end && DEBUG_timing == 100) {
-    TOF_POLL_SEND:
-    // ------------------------- ToF: pollen + senden --------------------------
-    // Winkel*100 aus vorhandenem Wert ableiten – KEINE weitere Logik.
-    // const uint16_t angle_x100 = (uint16_t)(deg_abs * 100.0 + 0.5);
-    const double angle_x100 =
-        (uint16_t)(( (uint64_t)acc_counts_abs * 36000u ) / (uint64_t)CNT_PER_360);
-    // 1) Einmal pollen (DataReady → Fetch → Frame in internen Ring)
-    (void)sensor_min_poll(angle_x100);
-
-    // 2) Alles, was fertig ist, sofort über USB schicken (Chunked 64B)
-    sensor_min_frame_t pkt;
-    while (sensor_min_pop_packet(&pkt)) {
-      (void)cdc_send_blocking_chunked((const uint8_t*)&pkt, (uint16_t)sizeof(pkt));
-    }
-    DEBUG_timing = 0;
-
-    // -------------------- Ende der minimalen ToF-Integration ------------------
-  }
-
-
 
   }
-
 
 
 
