@@ -124,58 +124,6 @@ int8_t timer_init() {
 
 }
 
-int32_t tof_init() {
-  /* kurz: Power OFF (reset sequence) */
-  dbg("[RST] OFF\r\n");
-  HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_RESET);
-  HAL_Delay(100);
-  HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_RESET);
-  HAL_Delay(100);
-  HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_SET);
-  HAL_Delay(200);
-
-  /* Power ON + wake LPN */
-  dbg("[RST] ON\r\n");
-  HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_SET);
-  HAL_Delay(200);
-
-  dbg("[SMI] init\r\n");
-  sensor_min_init();
-
-  sensor_min_set_output_mask(
-        SENSOR_MIN_F_DISTANCE_MM
-      | SENSOR_MIN_F_TARGET_STATUS
-      | SENSOR_MIN_F_RANGE_SIGMA_MM
-      | SENSOR_MIN_F_SIGNAL_PER_SPAD
-      | SENSOR_MIN_F_AMBIENT_PER_SPAD
-      | SENSOR_MIN_F_NB_SPADS_ENABLED
-      | SENSOR_MIN_F_REFLECTANCE
-  );
-
-  /* ToF/ULD initialisieren – Retry/Recover bei Fehler */
-  int retry = 0;
-  for (; retry < 3; ++retry) {
-    dbg("[TOF] try\r\n");
-    if (sensor_min_tof_init()) {
-      dbg("[TOF] ok\r\n");
-      break;  /* Erfolg */
-    }
-    dbg("[TOF] err,recover\r\n");
-    (void)sensor_min_try_recover();
-    HAL_Delay(10);
-  }
-
-  char m[32];
-  snprintf(m, sizeof(m), "[POST] st=%d\r\n", (int)sensor_min_state());
-  dbg(m);   // sollte 2 (CONFIG) sein
-  if (retry == 3) {
-    dbg("[TOF] FATAL\r\n");
-    Error_Handler();
-  }
-  return 0;
-}
-
-
 // global: Count an der Stelle, wo Start-Gap erkannt wurde
 uint32_t enc_sync_zero = 0;
 
@@ -366,8 +314,10 @@ int main(void)
 int mood = 1;
   if (mood == 1) {
     // Encoder-Konfiguration
-// #define CNT_PER_360  5726u   // Encoder-Counts pro 360°
-#define CNT_PER_360  6226u   // Encoder-Counts pro 360°
+//#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
+#define CNT_PER_360  5688u   // Encoder-Counts pro 360°
+
+    // #define CNT_PER_360  6226u   // Encoder-Counts pro 360°
 // #define CNT_PER_360  6450   // Encoder-Counts pro 360°
 
     // kommt aus EXTI-ISR

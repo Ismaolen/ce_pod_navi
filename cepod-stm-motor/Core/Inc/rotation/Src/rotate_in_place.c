@@ -40,7 +40,7 @@ void sync_pulse_ms(uint32_t ms)
 #define ENC_SIM_CLK_HZ       1000000.0f   // Timer-Grundtakt bei PSC=169 → 1 MHz
 
 
-
+/*
 static void encoder_ab_sim_update(uint32_t now_ms)
 {
   static uint32_t last_ms     = 0;
@@ -101,6 +101,85 @@ static void encoder_ab_sim_update(uint32_t now_ms)
     last_ARR    = ARR;
   }
 }
+*/
+
+static void encoder_ab_sim_update(uint32_t now_ms)
+{
+  static uint32_t last_ms     = 0;
+  static int32_t  last_cnt_m3 = 0;
+  static uint32_t last_ARR    = 0;
+  static int32_t  dcnt_acc = 0;
+  static uint32_t ms_acc   = 0;
+  // Nur alle ENC_SIM_PERIOD_MS arbeiten
+  // if ((now_ms - last_ms) < ENC_SIM_PERIOD_MS) return;
+  uint32_t dt_ms = now_ms - last_ms;
+  last_ms = now_ms;
+
+  if (dt_ms == 0) return;
+
+  // 1) Motor3-Encoder abgreifen (TIM4)
+  const int32_t cnt  = (int32_t)(*pod.m3->encoder);   // == (int32_t)htim4.Instance->CNT
+  int32_t      dcnt = cnt - last_cnt_m3;
+  last_cnt_m3       = cnt;
+
+
+
+
+
+  // counts über Fenster sammeln (ABS, Richtung egal)
+  dcnt_acc += (dcnt < 0) ? -dcnt : dcnt;
+  ms_acc   += dt_ms;
+
+  // erst alle 200ms neu berechnen (200..500ms ist okay)
+  if (ms_acc < 200u) {
+    return;  // ganz wichtig: letzte TIM15-Einstellung beibehalten
+  }
+
+  float cps_abs = (float)dcnt_acc * (1000.0f / (float)ms_acc);
+  dcnt_acc = 0;
+  ms_acc   = 0;
+
+  float toggle_rate = cps_abs;
+
+
+  if (toggle_rate < 0.1f) {   // wirklich still
+    if ((TIM15->CCER & (TIM_CCER_CC1E | TIM_CCER_CC2E)) != 0u) {
+      TIM15->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
+      last_ARR = 0u;
+    }
+    return;
+  } else {
+    // genug Drehzahl → Ausgänge enable
+    if ((TIM15->CCER & (TIM_CCER_CC1E | TIM_CCER_CC2E)) == 0u) {
+      TIM15->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC2E);
+    }
+  }
+
+  // Upcount + OC-TOGGLE → Toggles/s ≈ ENC_SIM_CLK_HZ / (ARR+1)
+  // uint32_t ARR = (uint32_t)(ENC_SIM_CLK_HZ / toggle_rate) - 1u;
+  uint32_t ARR = (uint32_t)(ENC_SIM_CLK_HZ / toggle_rate) - 1u;
+  if (ARR < 1u) ARR = 1u;
+
+  // Nur updaten, wenn sich ARR merklich ändert (sonst flackert's ständig)
+  if (last_ARR == 0u ||
+      (ARR > (last_ARR + last_ARR / 50u)) ||
+      (ARR + ARR / 50u < last_ARR))
+  {
+    TIM15->ARR = ARR;
+
+    // Feste Phasenlage: A führt B um 90° (Richtung egal)
+    TIM15->CCR1 = 0u;
+    // 04_01_2026 TIM15->CCR2 = (ARR + 1u) / 2u;
+    TIM15->CCR2 = (ARR + 1u) / 4u; // 05_01_2026
+
+    TIM15->EGR  = TIM_EGR_UG;  // Register übernehmen
+    last_ARR    = ARR;
+  }
+}
+
+
+
+
 
 
 
