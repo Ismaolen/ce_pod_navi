@@ -5,12 +5,15 @@
 
 # Add inputs and outputs from these tool invocations to the build variables 
 C_SRCS += \
+../Core/app/Src/debug_helper.c \
 ../Core/app/Src/sensor_min.c 
 
 C_DEPS += \
+./Core/app/Src/debug_helper.d \
 ./Core/app/Src/sensor_min.d 
 
 OBJS += \
+./Core/app/Src/debug_helper.o \
 ./Core/app/Src/sensor_min.o 
 
 
@@ -21,7 +24,7 @@ Core/app/Src/%.o Core/app/Src/%.su Core/app/Src/%.cyclo: ../Core/app/Src/%.c Cor
 clean: clean-Core-2f-app-2f-Src
 
 clean-Core-2f-app-2f-Src:
-	-$(RM) ./Core/app/Src/sensor_min.cyclo ./Core/app/Src/sensor_min.d ./Core/app/Src/sensor_min.o ./Core/app/Src/sensor_min.su
+	-$(RM) ./Core/app/Src/debug_helper.cyclo ./Core/app/Src/debug_helper.d ./Core/app/Src/debug_helper.o ./Core/app/Src/debug_helper.su ./Core/app/Src/sensor_min.cyclo ./Core/app/Src/sensor_min.d ./Core/app/Src/sensor_min.o ./Core/app/Src/sensor_min.su
 
 .PHONY: clean-Core-2f-app-2f-Src
 

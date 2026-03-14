@@ -151,6 +151,11 @@ sensor_min_state_t sensor_min_state(void);
   bool start_rang();
 
   bool stop_rang();
+
+
+  void tof_test_20_scans_matrix(void);
+
+
 #ifdef __cplusplus
 }
 #endif

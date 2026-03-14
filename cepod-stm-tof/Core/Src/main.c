@@ -27,6 +27,7 @@
 #include "usbd_cdc.h"
 #include "usbd_cdc_if.h"
 #include "../app/Inc/sensor_min.h"
+#include "../app/Inc/debug_helper.h"
 #include "time.h"
 /* USER CODE END Includes */
 
@@ -77,28 +78,65 @@ static void tim6_delay_ms_local(uint32_t ms)
   // Falls TIM5 auf 1 MHz läuft (1 tick = 1 us):
   while (ms--) {
     uint32_t start = TIM5->CNT;
-    while ((uint32_t)(TIM5->CNT - start) < 1000u) { __NOP(); }
+    while ((uint32_t)(TIM5->CNT - start) < 1000u) {
+      __NOP();
+    }
   }
 }
 
-
-/* ---- Mini-Debug-Helfer (einfügen vor Nutzung, z.B. oben in USER CODE 2) --- */
-static inline void dbg(const char *s)
+static int cdc_write_blocking(const uint8_t *buf, uint16_t len)
 {
   extern USBD_HandleTypeDef hUsbDeviceFS;
-  if (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED) return;
 
-  // kurze Busy-Entzerrung (max ~50ms)
-  for (int i = 0; i < 50; ++i) {
-    if (CDC_Transmit_FS((uint8_t*)s, (uint16_t)strlen(s)) == (uint8_t)USBD_OK) return;
-    tim6_delay_ms_local(1);
+  if (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED) {
+    return 0;   // USB noch nicht verbunden
   }
+
+  while (len > 0) {
+    uint16_t chunk = (len > 64u) ? 64u : len;
+
+    uint32_t t0 = HAL_GetTick();
+    while (CDC_Transmit_FS((uint8_t *)buf, chunk) == USBD_BUSY) {
+      if ((HAL_GetTick() - t0) > 100u) {
+        return 0;   // Timeout
+      }
+    }
+
+    buf += chunk;
+    len -= chunk;
+  }
+
+  return 1;
 }
 
+int _write(int file, char *ptr, int len)
+{
+  (void)file;
+  extern USBD_HandleTypeDef hUsbDeviceFS;
+
+  if (ptr == NULL || len <= 0) {
+    return 0;
+  }
+
+  uint32_t t0 = HAL_GetTick();
+  while (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED) {
+    if ((HAL_GetTick() - t0) > 2000u) {
+      return 0;
+    }
+  }
+
+  if (cdc_write_blocking((const uint8_t *)ptr, (uint16_t)len)) {
+    return len;
+  }
+
+  return 0;
+}
+
+/*
 int _write(int file, char *ptr, int len) {
   CDC_Transmit_FS((uint8_t*) ptr, len); return len;
 }
-
+*/
 
 int8_t timer_init() {
   printf("__HAL_TIM_SET_COUNTER erfolgreich: %d, %s\n\r", __LINE__, __FUNCTION__);
@@ -161,6 +199,7 @@ static uint8_t cdc_send_blocking_chunked(const uint8_t *buf, uint16_t len)
 
     while (CDC_Transmit_FS((uint8_t*)buf, chunk) == USBD_BUSY) {
       // kurz atmen, während USB sendet
+      // tim6_delay_ms_local(1);
       // optional: sensor_min_process();
       //HAL_Delay(1);
     }
@@ -190,7 +229,6 @@ bool tof_usb_preinit(void)
 
   __HAL_TIM_SET_COUNTER(&htim5, 0);
 
-
   // Minimal-ToF-Modul initialisieren (reiner Polling-Betrieb)
   sensor_min_init();
 
@@ -207,13 +245,13 @@ bool tof_usb_preinit(void)
 
   // VL53L5CX konfigurieren & Ranging starten (blocking, ohne DMA)
   if (!sensor_min_tof_init()) {
-    printf("\n\r[INFO] Sensor_min_tof_init Fehlgeschlagen %i, %s\n\r", __LINE__, __FUNCTION__);
-    dbg("Sensor_min_tof_init Fehlgeschlagen\n\r");
+    printf("\n\r[INFO] Sensor_min_tof_init Fehlgeschlagen %i, %s\r\n", __LINE__, __FUNCTION__);
+    tim6_delay_ms_local(150);
     return false;
   }
 
   // (Optional) kurz warten, bis USB bereit (nur Komfort)
-  wait_usb_configured();
+  // wait_usb_configured();
 
   return true;
 }
@@ -272,42 +310,24 @@ int main(void)
 
 
   timer_init();
-
-  dbg("[INFO] Start-STM-Sensor\n\r");
-  tim6_delay_ms_local(150);
-
-
-  /*
-  // kurz: Power OFF (reset sequence)
-  dbg("[RST] OFF\r\n");
-  HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_RESET);
-  tim6_delay_ms_local(100);
-  HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_RESET);
-  tim6_delay_ms_local(100);
-  HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_SET);
   tim6_delay_ms_local(100);
 
-  // Power ON + wake LPN
-  dbg("[RST] ON\r\n");
-  HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_SET);
-  tim6_delay_ms_local(100);
-  */
+  wait_usb_configured();
+  printf("[BOOT] USB CDC ready\r\n");
+  tim6_delay_ms_local(200);
 
+  //i2c_scan_table();
+  //tim6_delay_ms_local(25);
 
 
   if (!tof_usb_preinit()) {
-    dbg("[INFO] tof_usb_preinit Fehlgeschlagen\n\r");
+    printf("[INFO] tof_usb_preinit Fehlgeschlagen\r\n");
   }
-
-
-
-
-
-
-
-
-
-
+  else {
+    printf("[MAIN] tof_usb_preinit ok\r\n");
+    tim6_delay_ms_local(50);
+    tof_test_20_scans_matrix();
+  }
 
 
 
@@ -315,7 +335,8 @@ int mood = 1;
   if (mood == 1) {
     // Encoder-Konfiguration
 //#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
-#define CNT_PER_360  5688u   // Encoder-Counts pro 360°
+// #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
+#define CNT_PER_360  5642u   // Encoder-Counts pro 360°
 
     // #define CNT_PER_360  6226u   // Encoder-Counts pro 360°
 // #define CNT_PER_360  6450   // Encoder-Counts pro 360°
@@ -485,7 +506,135 @@ int mood = 1;
     }
   }
 
-  else if (mood == 2) {
+  // 3-Frames pro Grad
+  if (mood == 2) {
+  // Encoder-Konfiguration
+  #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
+
+  // Ziel: 3 Frames pro Grad => 1080 Frames pro Umdrehung
+  #define SCANS_PER_REV    360u
+  #define FRAMES_PER_DEG   3u
+  #define STEPS_PER_REV    (SCANS_PER_REV * FRAMES_PER_DEG)   // 1080
+
+  int DEBUG_timing = 0;
+
+  static int64_t   acc_counts_abs = 0;
+  static uint32_t  cnt_zero       = 0;
+  static uint32_t  last_cnt       = 0;
+
+  // Trigger-Logik (jetzt pro "Step", nicht pro Grad)
+  static uint32_t  next_counts = 0;   // nächste Count-Schwelle für den nächsten Frame
+  static uint32_t  step_idx    = 0;   // 0..(STEPS_PER_REV-1) => 0..1079
+  static uint32_t  err_acc     = 0;   // Rest-Verteilung für base_step/base_step+1
+
+  // Initialzustand
+  cnt_zero       = __HAL_TIM_GET_COUNTER(&htim2);
+  last_cnt       = cnt_zero;
+  acc_counts_abs = 0;
+
+  bool measuring = false;
+  bool first     = true;
+  bool is_end    = false;
+
+  while (1) {
+    DEBUG_timing++;
+
+    uint32_t now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
+
+    // --- SYNC-Interrupt auswerten: Start/Ende der Messung ---
+    if (sync_start_flag) {
+      sync_start_flag = 0;
+      DEBUG_timing    = 0;
+
+      if (!measuring) {
+        // START
+        measuring      = true;
+        cnt_zero       = now_cnt;
+        last_cnt       = now_cnt;
+        acc_counts_abs = 0;
+
+        step_idx = 0;
+        err_acc  = 0;
+
+        // 0° sofort auslösen (Frame #0 von 3 für Grad 0)
+        (void)sensor_min_poll((double)0);
+        sensor_min_frame_t pkt;
+        while (sensor_min_pop_packet(&pkt)) {
+          (void)cdc_send_blocking_chunked((const uint8_t*)&pkt, (uint16_t)sizeof(pkt));
+        }
+
+        // nächste Schwelle: erster "Step" nach base_step counts (1/3 Grad)
+        const uint32_t base_step = CNT_PER_360 / STEPS_PER_REV;
+        next_counts = base_step;
+        step_idx = 1;  // weil Step 0 (0°) schon getriggert wurde
+
+        printf("[ENC] SYNC START -> MEASURING\r\n");
+        is_end = false;
+
+        start_rang();
+      } else {
+        // ENDE
+        measuring = false;
+        double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+        printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
+        is_end = true;
+        stop_rang();
+      }
+    }
+
+    // Δ (wrap-sicher, TIM2 = 32-bit)
+    int32_t dcnt = (int32_t)(now_cnt - last_cnt);
+    last_cnt = now_cnt;
+
+    if (first) {
+      first = false;
+    }
+
+    if (measuring) {
+      if (dcnt < 0) dcnt = -dcnt;
+      acc_counts_abs += (int64_t)dcnt;
+    }
+
+    if (measuring && !is_end) {
+      // Schrittweite in Counts, verteilt auf 1080 Steps:
+      const uint32_t base_step = CNT_PER_360 / STEPS_PER_REV;
+      const uint32_t rem_step  = CNT_PER_360 % STEPS_PER_REV;
+
+      // Wenn schnell gedreht wird, mehrere Steps nachholen:
+      while (step_idx < STEPS_PER_REV && (uint64_t)acc_counts_abs >= (uint64_t)next_counts) {
+
+        // 3 Frames pro Grad: 0..0..0, 1..1..1, ..., 359..359..359
+        const uint16_t deg_idx    = (uint16_t)(step_idx / FRAMES_PER_DEG); // 0..359
+        const uint16_t angle_x100 = (uint16_t)(deg_idx * 100u);
+
+        // 1) ToF pollen mit festem Gradstempel
+        bool got = sensor_min_poll((double)angle_x100);
+
+        // 2) alles fertige sofort rausschieben
+        sensor_min_frame_t pkt;
+        while (sensor_min_pop_packet(&pkt)) {
+          (void)cdc_send_blocking_chunked((const uint8_t*)&pkt, (uint16_t)sizeof(pkt));
+        }
+
+        // Nur weiterzählen, wenn wir wirklich einen neuen Frame bekommen haben
+        if (got) {
+          step_idx++;
+          next_counts += base_step;
+
+          err_acc += rem_step;
+          if (err_acc >= STEPS_PER_REV) {
+            next_counts += 1u;
+            err_acc -= STEPS_PER_REV;
+          }
+        } else {
+          // nichts ready -> NICHT step_idx erhöhen, sonst fehlen Frames
+          break; // raus aus while, später erneut probieren
+        }
+      }
+    }
+  }
+}
+  else if (mood == 3) {
 
     // Encoder-Konfiguration
   #define CNT_PER_360  5726u   // Encoder-Counts pro 360°

@@ -25,7 +25,7 @@
 #include <stdio.h>
 
 #include "../Inc/Vl53lcx_driver/vl53l5cx_plugin_detection_thresholds.h"
-
+extern I2C_HandleTypeDef hi2c1;
 static void tim6_delay_ms_local(uint32_t ms)
 {
     // Falls TIM5 auf 1 MHz läuft (1 tick = 1 us):
@@ -155,93 +155,6 @@ sensor_min_error_t sensor_min_last_error(void)
 
 /* =========================== Öffentliche API (Teil 2) ====================== */
 
-/*
-/**
- * @brief  ULD/Sensor initialisieren und konfigurieren (ohne Timer/EXTI-Start).
- *         Sequenz: Reset → is_alive → init → 8x8 → AUTONOMOUS → 15 Hz → IT → start.
- * @return true bei Erfolg; false bei Fehler (State→ERROR, last_err gesetzt).
- #1#
-bool sensor_min_tof_init(void)
-{
-    /* RUN/ERROR nicht neu initialisieren, BOOT ist ebenfalls ungültig. #1#
-    if (s_state.state == SENSOR_MIN_STATE_BOOT ||
-        s_state.state == SENSOR_MIN_STATE_RUN  ||
-        s_state.state == SENSOR_MIN_STATE_ERROR) {
-        sensor_min_error_set(SENSOR_MIN_ERR_CONFIG);
-        return false;
-    }
-
-    /* Bereits konfiguriert? Dann nichts tun. #1#
-    if (s_state.state == SENSOR_MIN_STATE_CONFIG) {
-        return true;
-    }
-
-    /* I²C-Adresse für die ULD setzen. #1#
-    s_state.cfg.platform.address = VL53L5CX_DEFAULT_I2C_ADDRESS;
-
-    /* Einmaliger Hard-Reset vor Probe/Init. #1#
-    (void)VL53L5CX_Reset_Sensor(&s_state.cfg.platform);
-    VL53L5CX_WaitMs(&s_state.cfg.platform, 50);
-
-    /* 0) Sensor lebendig? #1#
-    uint8_t alive = 0u;
-    uint8_t rc = vl53l5cx_is_alive(&s_state.cfg, &alive);
-    if ((rc != 0u) || (alive == 0u)) {
-        sensor_min_error_set(SENSOR_MIN_ERR_ULD);
-        return false;
-    }
-
-    /* 1) Firmware laden / ULD-Init #1#
-    rc = vl53l5cx_init(&s_state.cfg);
-    if (rc != 0u) {
-        sensor_min_error_set(SENSOR_MIN_ERR_ULD);
-        return false;
-    }
-
-    /* 2) Auflösung 8x8 #1#
-    rc = vl53l5cx_set_resolution(&s_state.cfg, VL53L5CX_RESOLUTION_8X8);
-    if (rc != 0u) {
-        sensor_min_error_set(SENSOR_MIN_ERR_ULD);
-        return false;
-    }
-
-    /* 3) Ranging-Mode AUTONOMOUS #1#
-    rc = vl53l5cx_set_ranging_mode(&s_state.cfg, VL53L5CX_RANGING_MODE_CONTINUOUS);
-    if (rc != 0u) {
-        sensor_min_error_set(SENSOR_MIN_ERR_ULD);
-        return false;
-    }
-
-    /* 4) Frequenz 15 Hz (gültig für 8x8: 1..15 Hz) #1#
-    rc = vl53l5cx_set_ranging_frequency_hz(&s_state.cfg, (uint8_t)15);
-    if (rc != 0u) {
-        sensor_min_error_set(SENSOR_MIN_ERR_ULD);
-        return false;
-    }
-
-    /* 5) Optional: Integrationszeit auf 20 ms setzen (Fehler ignorierbar). #1#
-
-    /*
-    (void)vl53l5cx_set_integration_time_ms(&s_state.cfg, (uint32_t)30);
-    #1#
-
-    /* 6) Start des Ranging-Streams #1#
-    rc = vl53l5cx_start_ranging(&s_state.cfg);
-    if (rc != 0u) {
-        sensor_min_error_set(SENSOR_MIN_ERR_ULD);
-        return false;
-    }
-
-    /* State → CONFIG (Sensor streamt; endgültig RUN erst nach erstem erfolgreichen Poll). #1#
-    s_state.state    = SENSOR_MIN_STATE_CONFIG;
-    s_state.last_err = SENSOR_MIN_ERR_NONE;
-
-    return true;
-}
-*/
-
-
-
 /**
  * @brief  VL53L5CX initialisieren und für beste Bild-/Frame-Qualität trimmen.
  *         Sequenz: Reset → is_alive → init → 8x8 → CONTINUOUS → 15 Hz
@@ -259,7 +172,7 @@ bool sensor_min_tof_init(void)
         s_state.state == SENSOR_MIN_STATE_RUN  ||
         s_state.state == SENSOR_MIN_STATE_ERROR) {
         sensor_min_error_set(SENSOR_MIN_ERR_CONFIG);
-        dbg("Sensor_min_tof_init Fehlgeschlagen 262\n\r");
+        printf("Sensor_min_tof_init Fehlgeschlagen 262\n\r");
         return false;
     }
     if (s_state.state == SENSOR_MIN_STATE_CONFIG) {
@@ -285,21 +198,23 @@ bool sensor_min_tof_init(void)
 
     /* 1) Firmware laden / ULD init */
     rc = vl53l5cx_init(&s_state.cfg);
-    if (rc != 0u) { dbg("vl53l5cx_init Fehlgeschlagen 288\n\r");
+    if (rc != 0u) { printf("vl53l5cx_init Fehlgeschlagen 288\n\r");
         sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
     /* 2) Auflösung 8x8 (max. 15 Hz) */
     rc = vl53l5cx_set_resolution(&s_state.cfg, VL53L5CX_RESOLUTION_8X8);
-    if (rc != 0u) { dbg("vl53l5cx_set_resolution Fehlgeschlagen 293\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+    if (rc != 0u) { printf("vl53l5cx_set_resolution Fehlgeschlagen 293\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
     /* 3) Ranging-Mode = CONTINUOUS (beste Reichweite/Robustheit) */
-    rc = vl53l5cx_set_ranging_mode(&s_state.cfg, VL53L5CX_RANGING_MODE_CONTINUOUS);
-    if (rc != 0u) { dbg("vl53l5cx_set_ranging_mode Fehlgeschlagen 297\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }  /*  */
+    rc = vl53l5cx_set_ranging_mode(&s_state.cfg, VL53L5CX_RANGING_MODE_AUTONOMOUS);
+    if (rc != 0u) { printf("vl53l5cx_set_ranging_mode Fehlgeschlagen 297\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }  /*  */
 
     /* 4) Frequenz 15 Hz (Limit für 8x8) */
-    rc = vl53l5cx_set_ranging_frequency_hz(&s_state.cfg, (uint8_t)10);
-    if (rc != 0u) { dbg("vl53l5cx_set_ranging_frequency_hz Fehlgeschlagen 301\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+    rc = vl53l5cx_set_ranging_frequency_hz(&s_state.cfg, (uint8_t)15);
+    if (rc != 0u) { printf("vl53l5cx_set_ranging_frequency_hz Fehlgeschlagen 301\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
+    rc = vl53l5cx_set_integration_time_ms(&s_state.cfg, (uint32_t)20);
+    if (rc != 0u) { printf("vl53l5cx_set_integration_time_ms Fehlgeschlagen 301\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
     /* 5) Qualitäts-Hebel:
           a) Target-Order: Closest  (stabile Obstacle-Maps),
           b) Sharpener: 25%         (Spillover reduzieren; 20–35% je nach Szene testen).
@@ -368,12 +283,120 @@ bool sensor_min_tof_init(void)
 
     /* 8) Start des Ranging-Streams */
     rc = vl53l5cx_start_ranging(&s_state.cfg);
-    if (rc != 0u) { dbg("vl53l5cx_start_ranging Fehlgeschlagen 370\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+    if (rc != 0u) { printf("vl53l5cx_start_ranging Fehlgeschlagen 370\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
     s_state.state    = SENSOR_MIN_STATE_CONFIG;  // endgültig RUN nach erstem Poll
     s_state.last_err = SENSOR_MIN_ERR_NONE;
     return true;
 }
+
+
+
+
+
+
+/*
+Debug Version
+bool sensor_min_tof_init(void)
+{
+    printf("Start sensor_min_tof_init\n\n");
+    tim6_delay_ms_local(25);
+    if (s_state.state == SENSOR_MIN_STATE_BOOT ||
+        s_state.state == SENSOR_MIN_STATE_RUN  ||
+        s_state.state == SENSOR_MIN_STATE_ERROR) {
+        sensor_min_error_set(SENSOR_MIN_ERR_CONFIG);
+        printf("Sensor_min_tof_init Fehlgeschlagen 262\r\n");
+        tim6_delay_ms_local(150);
+        return false;
+    }
+    if (s_state.state == SENSOR_MIN_STATE_CONFIG) {
+        return true;
+    }
+
+    s_state.cfg.platform.address = VL53L5CX_DEFAULT_I2C_ADDRESS;
+
+    // Hard-Reset
+    // (void)VL53L5CX_Reset_Sensor(&s_state.cfg.platform);
+    //VL53L5CX_WaitMs(&s_state.cfg.platform, 150);
+    //tim6_delay_ms_local(150);
+    //HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_SET);
+    //HAL_Delay(100);
+
+    // 0) Lebendig?
+    printf("Start vl53l5cx_is_alive Lebendig?\r\n");
+
+    uint8_t ret = HAL_I2C_IsDeviceReady(&hi2c1, 0x52, 5, 50);
+    printf("[PRE-ALIVE] IsDeviceReady 0x52 -> ret=%d err=0x%08lX\r\n",
+           ret, (unsigned long)hi2c1.ErrorCode);
+
+    tim6_delay_ms_local(25);
+    uint8_t alive = 0u;
+    uint8_t rc = vl53l5cx_is_alive(&s_state.cfg, &alive);
+
+    if ((rc != 0u) || (alive == 0u)) {
+        sensor_min_error_set(SENSOR_MIN_ERR_ULD);
+        printf("\n\r[INFO] Fehlgeschlagen:\t%i, %s\n\r", __LINE__, __FUNCTION__);
+        tim6_delay_ms_local(150);
+        printf("[INFO] Sensor_min_tof_init Fehlgeschlagen 282\r\n");
+        tim6_delay_ms_local(150);
+
+        return false;
+    }
+
+
+    // 1) Firmware laden / ULD init
+    printf("[INFO] Start vl53l5cx_init 282\r\n");
+    rc = vl53l5cx_init(&s_state.cfg);
+    if (rc != 0u) { printf("vl53l5cx_init Fehlgeschlagen 288\r\n");
+        tim6_delay_ms_local(150);
+        sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+
+    // 2) Auflösung 8x8 (max. 15 Hz)
+    printf("[INFO] Start vl53l5cx_set_resolution\r\n");
+    rc = vl53l5cx_set_resolution(&s_state.cfg, VL53L5CX_RESOLUTION_8X8);
+
+    if (rc != 0u) { printf("vl53l5cx_set_resolution Fehlgeschlagen 293\r\n"); tim6_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+
+    //  3) Ranging-Mode = CONTINUOUS (beste Reichweite/Robustheit)
+    printf("[INFO] Start vl53l5cx_set_ranging_mode\r\n");
+    rc = vl53l5cx_set_ranging_mode(&s_state.cfg, VL53L5CX_RANGING_MODE_AUTONOMOUS);
+    if (rc != 0u) { printf("vl53l5cx_set_ranging_mode Fehlgeschlagen 297\r\n"); tim6_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+
+    // 4) Frequenz 15 Hz (Limit für 8x8)
+    printf("[INFO] Start vl53l5cx_set_ranging_frequency_hz\r\n");
+    rc = vl53l5cx_set_ranging_frequency_hz(&s_state.cfg, (uint8_t)10);
+    if (rc != 0u) { printf("vl53l5cx_set_ranging_frequency_hz Fehlgeschlagen 301\r\n"); tim6_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+
+    // 5) Integration Time setzen (muss < Periodendauer sein; bei 5 Hz ist Periode 200 ms)
+    //rc = vl53l5cx_set_integration_time_ms(&s_state.cfg, (uint32_t)50);
+    //if (rc != 0u) { dbg("vl53l5cx_set_integration_time_ms Fehlgeschlagen 301\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+    printf("[INFO] Start vl53l5cx_set_target_order\r\n");
+    rc = vl53l5cx_set_target_order(&s_state.cfg, VL53L5CX_TARGET_ORDER_CLOSEST);
+    if (rc != 0u) { printf("[INFO] vl53l5cx_set_target_order Fehlgeschlagen 309\r\n"); tim6_delay_ms_local(150);
+        sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false;
+    }
+
+    // 8) Start des Ranging-Streams
+    printf("[INFO] Start vl53l5cx_start_ranging\r\n");
+    rc = vl53l5cx_start_ranging(&s_state.cfg);
+
+    if (rc != 0u) { printf("vl53l5cx_start_ranging Fehlgeschlagen 370\r\n"); tim6_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+
+    s_state.state    = SENSOR_MIN_STATE_CONFIG;  // endgültig RUN nach erstem Poll
+    s_state.last_err = SENSOR_MIN_ERR_NONE;
+    return true;
+}
+*/
+
+
+
+
+
+
+
+
+
+
 
 bool start_rang() {
     uint8_t rc = vl53l5cx_start_ranging(&s_state.cfg);
@@ -594,3 +617,6 @@ bool sensor_min_pop_packet(sensor_min_frame_t *out)
     s_frame_r = (uint16_t)((r + 1u) % (uint16_t)SENSOR_MIN_FRAME_RING_CAP);
     return true;
 }
+
+
+

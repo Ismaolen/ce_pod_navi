@@ -794,7 +794,9 @@ PodDef get_pod_def(void) {
 	
 	// result.baseline	 = 126; // User Änderung
 	//result.baseline	 = 152.71;
-	result.baseline	 = 151.71;
+	// result.baseline	 = 151.71;
+	//result.baseline	 = 151.2;
+	result.baseline	 = 150.56;
 
 	result.wheel_radius = 24;
 

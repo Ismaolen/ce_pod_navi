@@ -12,12 +12,24 @@
 
 
 #include "../Inc/Vl53lcx_driver/vl53l5cx_api.h"
+
+#include <stdio.h>
+
 #include "../Inc/Vl53lcx_driver/vl53l5cx_buffers.h"
 
 /**
  * @brief Inner function, not available outside this file. This function is used
  * to wait for an answer from VL53L5CX sensor.
  */
+
+static void tim6_delay_ms_local(uint32_t ms)
+{
+	// Falls TIM5 auf 1 MHz läuft (1 tick = 1 us):
+	while (ms--) {
+		uint32_t start = TIM5->CNT;
+		while ((uint32_t)(TIM5->CNT - start) < 1000u) { __NOP(); }
+	}
+}
 
 static uint8_t _vl53l5cx_poll_for_answer(
 		VL53L5CX_Configuration	*p_dev,
@@ -213,6 +225,85 @@ static uint8_t _vl53l5cx_send_xtalk_data(
 	return status;
 }
 
+/*
+uint8_t vl53l5cx_is_alive(
+        VL53L5CX_Configuration *p_dev,
+        uint8_t *p_is_alive)
+{
+    uint8_t status = VL53L5CX_STATUS_OK;
+    uint8_t st = 0;
+    uint8_t device_id = 0x00;
+    uint8_t revision_id = 0x00;
+
+    if (p_dev == NULL) {
+        printf("\r\n\r\n\r\n\r\n[is_alive] ERROR: p_dev == NULL\r\n");
+    	tim6_delay_ms_local(50);
+        return 255;
+    }
+
+    if (p_is_alive == NULL) {
+        printf("[is_alive] ERROR: p_is_alive == NULL\r\n");
+    	tim6_delay_ms_local(50);
+        return 255;
+    }
+
+    *p_is_alive = 0;
+
+    printf("\r\n[is_alive] =====================================\r\n");
+	tim6_delay_ms_local(50);
+    printf("[is_alive] Start check\r\n");
+	tim6_delay_ms_local(50);
+    printf("[is_alive] p_dev->platform.address = 0x%02X\r\n", p_dev->platform.address);
+	tim6_delay_ms_local(50);
+
+    // Schritt 1: page select 0x00
+    st = VL53L5CX_WrByte(&(p_dev->platform), 0x7FFF, 0x00);
+    printf("[is_alive] WrByte(0x7FFF, 0x00) -> status=%u\r\n", st);
+	tim6_delay_ms_local(50);
+    status |= st;
+
+    // Schritt 2: device id lesen
+    st = VL53L5CX_RdByte(&(p_dev->platform), 0x0000, &device_id);
+    printf("[is_alive] RdByte(0x0000) -> status=%u, device_id=0x%02X\r\n", st, device_id);
+	tim6_delay_ms_local(50);
+    status |= st;
+
+    // Schritt 3: revision id lesen
+    st = VL53L5CX_RdByte(&(p_dev->platform), 0x0001, &revision_id);
+    printf("[is_alive] RdByte(0x0001) -> status=%u, revision_id=0x%02X\r\n", st, revision_id);
+	tim6_delay_ms_local(50);
+    status |= st;
+
+    // Schritt 4: page select zurück auf 0x02
+    st = VL53L5CX_WrByte(&(p_dev->platform), 0x7FFF, 0x02);
+    printf("[is_alive] WrByte(0x7FFF, 0x02) -> status=%u\r\n", st);
+	tim6_delay_ms_local(50);
+    status |= st;
+
+    // Auswertung
+    if ((device_id == (uint8_t)0xF0) && (revision_id == (uint8_t)0x02)) {
+        *p_is_alive = 1;
+        printf("[is_alive] MATCH: device_id=0x%02X revision_id=0x%02X -> SENSOR ALIVE\r\n",
+               device_id, revision_id);
+    	tim6_delay_ms_local(50);
+    } else {
+        *p_is_alive = 0;
+        printf("[is_alive] NO MATCH: expected device_id=0xF0 revision_id=0x02\r\n");
+        printf("[is_alive] GOT      : device_id=0x%02X revision_id=0x%02X\r\n",
+               device_id, revision_id);
+    	tim6_delay_ms_local(50);
+    }
+
+    printf("[is_alive] FINAL status=%u, is_alive=%u\r\n", status, *p_is_alive);
+	tim6_delay_ms_local(50);
+    printf("[is_alive] =====================================\r\n\r\n");
+	tim6_delay_ms_local(50);
+
+    return status;
+}
+*/
+
+
 uint8_t vl53l5cx_is_alive(
 		VL53L5CX_Configuration		*p_dev,
 		uint8_t				*p_is_alive)
@@ -404,6 +495,310 @@ exit:
 	return status;
 }
 
+/*
+uint8_t vl53l5cx_init(
+        VL53L5CX_Configuration *p_dev)
+{
+    uint8_t tmp, status = VL53L5CX_STATUS_OK;
+    uint8_t pipe_ctrl[] = {VL53L5CX_NB_TARGET_PER_ZONE, 0x00, 0x01, 0x00};
+    uint32_t single_range = 0x01;
+
+    printf("\r\n[INIT] =====================================\r\n");
+    HAL_Delay(50);
+    printf("[INIT] vl53l5cx_init start\r\n");
+    HAL_Delay(50);
+
+    p_dev->default_xtalk = (uint8_t*)VL53L5CX_DEFAULT_XTALK;
+    p_dev->default_configuration = (uint8_t*)VL53L5CX_DEFAULT_CONFIGURATION;
+    p_dev->is_auto_stop_enabled = (uint8_t)0x0;
+
+    printf("[INIT] Config pointers assigned\r\n");
+    HAL_Delay(50);
+
+    // SW reboot sequence
+    printf("[INIT] SW reboot sequence start\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x0009, 0x04);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x000F, 0x40);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x000A, 0x03);
+    status |= VL53L5CX_RdByte(&(p_dev->platform), 0x7FFF, &tmp);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x000C, 0x01);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x0101, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x0102, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x010A, 0x01);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x4002, 0x01);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x4002, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x010A, 0x03);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x0103, 0x01);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x000C, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x000F, 0x43);
+    status |= VL53L5CX_WaitMs(&(p_dev->platform), 1);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x000F, 0x40);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x000A, 0x01);
+    status |= VL53L5CX_WaitMs(&(p_dev->platform), 100);
+
+    printf("[INIT] SW reboot sequence done, status=%u, tmp=0x%02X\r\n", status, tmp);
+    HAL_Delay(50);
+
+    // Wait for sensor booted (several ms required to get sensor ready )
+    printf("[INIT] Wait for sensor boot\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x00);
+    status |= _vl53l5cx_poll_for_answer(p_dev, 1, 0, 0x06, 0xff, 1);
+
+    printf("[INIT] After boot poll, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    if(status != (uint8_t)0){
+        printf("[INIT] FAIL after boot poll -> goto exit\r\n");
+        HAL_Delay(50);
+        goto exit;
+    }
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x000E, 0x01);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x02);
+
+    // Enable FW access
+    printf("[INIT] Enable FW access\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x03, 0x0D);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x01);
+    status |= _vl53l5cx_poll_for_answer(p_dev, 1, 0, 0x21, 0x10, 0x10);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x00);
+
+    printf("[INIT] FW access enabled, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    // Enable host access to GO1
+    printf("[INIT] Enable host access to GO1\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_RdByte(&(p_dev->platform), 0x7fff, &tmp);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x0C, 0x01);
+
+    printf("[INIT] Host access to GO1 done, status=%u, tmp=0x%02X\r\n", status, tmp);
+    HAL_Delay(50);
+
+    // Power ON status
+    printf("[INIT] Power ON status sequence\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x101, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x102, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x010A, 0x01);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x4002, 0x01);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x4002, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x010A, 0x03);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x103, 0x01);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x400F, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x21A, 0x43);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x21A, 0x03);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x21A, 0x01);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x21A, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x219, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x21B, 0x00);
+
+    printf("[INIT] Power ON status done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    // Wake up MCU
+    printf("[INIT] Wake up MCU\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x00);
+    status |= VL53L5CX_RdByte(&(p_dev->platform), 0x7fff, &tmp);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x0C, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x01);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x20, 0x07);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x20, 0x06);
+
+    printf("[INIT] Wake up MCU done, status=%u, tmp=0x%02X\r\n", status, tmp);
+    HAL_Delay(50);
+
+    // Download FW into VL53L5
+    printf("[INIT] Download FW block 1 start (0x8000 bytes)\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x09);
+    status |= VL53L5CX_WrMulti(&(p_dev->platform), 0,
+        (uint8_t*)&VL53L5CX_FIRMWARE[0], 0x8000);
+
+    printf("[INIT] Download FW block 1 done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    printf("[INIT] Download FW block 2 start (0x8000 bytes)\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x0a);
+    status |= VL53L5CX_WrMulti(&(p_dev->platform), 0,
+        (uint8_t*)&VL53L5CX_FIRMWARE[0x8000], 0x8000);
+
+    printf("[INIT] Download FW block 2 done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    printf("[INIT] Download FW block 3 start (0x5000 bytes)\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x0b);
+    status |= VL53L5CX_WrMulti(&(p_dev->platform), 0,
+        (uint8_t*)&VL53L5CX_FIRMWARE[0x10000], 0x5000);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x01);
+
+    printf("[INIT] Download FW block 3 done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    // Check if FW correctly downloaded
+    printf("[INIT] Check FW downloaded\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x02);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x03, 0x0D);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x01);
+    status |= _vl53l5cx_poll_for_answer(p_dev, 1, 0, 0x21, 0x10, 0x10);
+
+    printf("[INIT] FW check poll done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    if(status != (uint8_t)0){
+        printf("[INIT] FAIL after FW check poll -> goto exit\r\n");
+        HAL_Delay(50);
+        goto exit;
+    }
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x00);
+    status |= VL53L5CX_RdByte(&(p_dev->platform), 0x7fff, &tmp);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x0C, 0x01);
+
+    printf("[INIT] Host access restore done, status=%u, tmp=0x%02X\r\n", status, tmp);
+    HAL_Delay(50);
+
+    // Reset MCU and wait boot
+    printf("[INIT] Reset MCU and wait boot\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7FFF, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x114, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x115, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x116, 0x42);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x117, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x0B, 0x00);
+    status |= VL53L5CX_RdByte(&(p_dev->platform), 0x7fff, &tmp);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x0C, 0x00);
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x0B, 0x01);
+    status |= _vl53l5cx_poll_for_mcu_boot(p_dev);
+
+    printf("[INIT] MCU boot poll done, status=%u, tmp=0x%02X\r\n", status, tmp);
+    HAL_Delay(50);
+
+    if(status != (uint8_t)0){
+        printf("[INIT] FAIL after MCU boot poll -> goto exit\r\n");
+        HAL_Delay(50);
+        goto exit;
+    }
+
+    status |= VL53L5CX_WrByte(&(p_dev->platform), 0x7fff, 0x02);
+
+    // Get offset NVM data and store them into the offset buffer
+    printf("[INIT] Get offset NVM data\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrMulti(&(p_dev->platform), 0x2fd8,
+        (uint8_t*)VL53L5CX_GET_NVM_CMD, sizeof(VL53L5CX_GET_NVM_CMD));
+    status |= _vl53l5cx_poll_for_answer(p_dev, 4, 0,
+        VL53L5CX_UI_CMD_STATUS, 0xff, 2);
+    status |= VL53L5CX_RdMulti(&(p_dev->platform), VL53L5CX_UI_CMD_START,
+        p_dev->temp_buffer, VL53L5CX_NVM_DATA_SIZE);
+    (void)memcpy(p_dev->offset_data, p_dev->temp_buffer,
+        VL53L5CX_OFFSET_BUFFER_SIZE);
+    status |= _vl53l5cx_send_offset_data(p_dev, VL53L5CX_RESOLUTION_4X4);
+
+    printf("[INIT] Offset NVM data done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    // Set default Xtalk shape. Send Xtalk to sensor
+    printf("[INIT] Send default xtalk\r\n");
+    HAL_Delay(50);
+
+    (void)memcpy(p_dev->xtalk_data, (uint8_t*)VL53L5CX_DEFAULT_XTALK,
+        VL53L5CX_XTALK_BUFFER_SIZE);
+    status |= _vl53l5cx_send_xtalk_data(p_dev, VL53L5CX_RESOLUTION_4X4);
+
+    printf("[INIT] Xtalk send done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    //Send default configuration to VL53L5CX firmware
+    printf("[INIT] Send default configuration\r\n");
+    HAL_Delay(50);
+
+    status |= VL53L5CX_WrMulti(&(p_dev->platform), 0x2c34,
+        p_dev->default_configuration,
+        sizeof(VL53L5CX_DEFAULT_CONFIGURATION));
+    status |= _vl53l5cx_poll_for_answer(p_dev, 4, 1,
+        VL53L5CX_UI_CMD_STATUS, 0xff, 0x03);
+
+    printf("[INIT] Default configuration done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    printf("[INIT] Write pipe control\r\n");
+    HAL_Delay(50);
+
+    status |= vl53l5cx_dci_write_data(p_dev, (uint8_t*)&pipe_ctrl,
+        VL53L5CX_DCI_PIPE_CONTROL, (uint16_t)sizeof(pipe_ctrl));
+
+    printf("[INIT] Pipe control done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+#if VL53L5CX_NB_TARGET_PER_ZONE != 1
+    printf("[INIT] Replace FW number of targets\r\n");
+    HAL_Delay(50);
+
+    tmp = VL53L5CX_NB_TARGET_PER_ZONE;
+    status |= vl53l5cx_dci_replace_data(p_dev, p_dev->temp_buffer,
+        VL53L5CX_DCI_FW_NB_TARGET, 16,
+        (uint8_t*)&tmp, 1, 0x0C);
+
+    printf("[INIT] Replace FW number of targets done, status=%u\r\n", status);
+    HAL_Delay(50);
+#endif
+
+    printf("[INIT] Write single range\r\n");
+    HAL_Delay(50);
+
+    status |= vl53l5cx_dci_write_data(p_dev, (uint8_t*)&single_range,
+            VL53L5CX_DCI_SINGLE_RANGE,
+            (uint16_t)sizeof(single_range));
+
+    printf("[INIT] Single range done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+    printf("[INIT] Configure glare filter\r\n");
+    HAL_Delay(50);
+
+    tmp = (uint8_t)1;
+    status |= vl53l5cx_dci_replace_data(p_dev, p_dev->temp_buffer,
+            VL53L5CX_GLARE_FILTER, 40, (uint8_t*)&tmp, 1, 0x26);
+    status |= vl53l5cx_dci_replace_data(p_dev, p_dev->temp_buffer,
+            VL53L5CX_GLARE_FILTER, 40, (uint8_t*)&tmp, 1, 0x25);
+
+    printf("[INIT] Glare filter done, status=%u\r\n", status);
+    HAL_Delay(50);
+
+exit:
+    printf("[INIT] EXIT status=%u\r\n", status);
+    HAL_Delay(50);
+    printf("[INIT] =====================================\r\n\r\n");
+    HAL_Delay(50);
+
+    return status;
+}
+*/
 uint8_t vl53l5cx_set_i2c_address(
 		VL53L5CX_Configuration		*p_dev,
 		uint16_t		        i2c_address)

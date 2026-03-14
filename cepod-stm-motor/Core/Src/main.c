@@ -132,7 +132,7 @@ int main(void)
   HAL_TIM_Base_Start(&htim6);
 
 
-  tim6_delay_ms(5000);
+  tim6_delay_ms(3000);
 
   UserDefInit();
 
@@ -184,11 +184,17 @@ int main(void)
   usb_tx_service();
   usb_tx_service();
 
+  // rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
 
-
-
-  rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
-
+  int8_t loop_20 = 30;
+  while (loop_20 != 0) {
+    printf("Rotation-Nummer: %d\n\r", loop_20);
+    usb_tx_service();
+    usb_tx_service();
+    rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
+    loop_20--;
+    tim6_delay_ms(4000);
+ }
   // ab hier läuft die normale Hauptschleife (steht jetzt)
 
 
