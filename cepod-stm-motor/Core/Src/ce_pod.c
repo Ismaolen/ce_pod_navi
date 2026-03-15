@@ -798,8 +798,8 @@ PodDef get_pod_def(void) {
 	//result.baseline	 = 151.2;
 	// result.baseline	 = 150.56f; // 5646
 
-	// result.baseline	 = 150.6; // 5647
-	result.baseline	 = 150.64f; // 5649
+	result.baseline	 = 150.6; // 5647
+	// result.baseline	 = 150.64f; // 5649
 	// result.baseline	 = 150.67f; // 5650
 	// result.baseline	 = 150.666f; // 5650
 
