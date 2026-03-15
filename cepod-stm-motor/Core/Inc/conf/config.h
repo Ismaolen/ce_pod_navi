@@ -19,8 +19,6 @@ extern const int8_t   dir_sign;      // +1 oder -1
 // cnt_per_360_m3 = 900 * (126 / 24) = 900 * 5.25 = 4725
 // cnt_per_360_m3 = 900 * (152.71 / 24) = 5726.625u
 
-extern const uint32_t CTRL_PERIOD;     // ms: bewusst etwas größer, damit speed_ctrl_step nicht „0-Delta“ sieht
-extern const uint32_t LOOP_SLEEP;     // ms
 
 
 
@@ -37,7 +35,8 @@ extern PodCtrlState pod_ctrl;
 #define MIN_TOL_DEG            0.5f    // mind. 0.5° Toleranz beim Ziel // alt
 #define STOP_CONFIRM_MS        800u    // nach STOP: bis zu 0.8s prüfen
 #define STOP_WIN_SIZE          5       // 3/5 Messungen müssen "still" sein
-#define STOP_STILL_THRESH_CNT  2       // "still" = |Δcnt| <= 2 Counts je Probe
+// #define STOP_STILL_THRESH_CNT  2       // "still" = |Δcnt| <= 2 Counts je Probe alt
+#define STOP_STILL_THRESH_CNT  0       // "still" = |Δcnt| <= 2 Counts je Probe neu
 
 
 

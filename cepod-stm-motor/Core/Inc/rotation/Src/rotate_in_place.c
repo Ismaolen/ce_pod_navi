@@ -266,7 +266,7 @@ static inline uint32_t uabs32(int32_t v) { return (uint32_t)((v < 0) ? -v : v); 
 
 
 
-void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
+void rotate_in_place_deg_blocking15(const float deg, const float rate_deg_s,
                                          const uint32_t cnt_per_360_m3,
                                          int8_t  dir_sign)   // +1 / -1
 {
@@ -449,7 +449,8 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     *(motor3.in1_ccr) = *(motor3.in2_ccr) = 0;
 
     // HAL_Delay(20);
-    tim6_delay_ms(20);
+    // tim6_delay_ms(20);
+    tim6_delay_ms(10); // mit STOP_STILL_THRESH_CNT  1
     const uint32_t cnt_now = (uint32_t)(htim4.Instance->CNT);
     const uint32_t dabs    = uabs32((int32_t)(cnt_now - last_cnt));
     last_cnt = cnt_now;
@@ -506,7 +507,7 @@ static inline uint32_t median3_u32(uint32_t a, uint32_t b, uint32_t c)
 }
 
 
-void rotate_in_place_deg_blocking1(const float deg, const float rate_deg_s,
+void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
                                          const uint32_t cnt_per_360_m3,
                                          int8_t  dir_sign)   // +1 / -1
 {
@@ -600,8 +601,6 @@ void rotate_in_place_deg_blocking1(const float deg, const float rate_deg_s,
         // 3) Encoder-Sim sauber starten (ab jetzt darf ToF zählen)
         tim15_encoder_sim_start_safe(50000u);
 
-
-
         start_sig_send_sucseffully = true;
         //tim6_delay_ms(20);
       }
@@ -639,8 +638,9 @@ void rotate_in_place_deg_blocking1(const float deg, const float rate_deg_s,
     const uint32_t u3 = (p3 > 0) ? (uint32_t)p3 : 0u;
 
     // Average Fortschritt (robuster als nur ein Rad)
-    const uint32_t prog_med = median3_u32(u1, u2, u3);
+    const uint32_t prog = median3_u32(u1, u2, u3);
 
+    /*
     // Minimum der drei (konservativstes Rad)
     uint32_t prog_min = u1;
     if (u2 < prog_min) prog_min = u2;
@@ -649,10 +649,10 @@ void rotate_in_place_deg_blocking1(const float deg, const float rate_deg_s,
     // Wenn jemand deutlich hinterherhinkt -> konservativer werden
     // 20 counts ist nur ein Startwert
     uint32_t prog_use = prog_med;
-    if (prog_min + 30u < prog_med) {
+    if (prog_min + 20u < prog_med) {
       prog_use = prog_min;
     }
-
+*/
 
 
     // ===== Look-Ahead/Toleranz wie Python =====
@@ -694,7 +694,7 @@ void rotate_in_place_deg_blocking1(const float deg, const float rate_deg_s,
     // static int32_t last_print_deg = 0;
     static int32_t last_print_deg = -1;
 
-    int32_t deg_now = (int32_t)((prog_use * 360u + (cnt_per_360_m3/2)) / cnt_per_360_m3);
+    int32_t deg_now = (int32_t)((prog * 360u + (cnt_per_360_m3/2)) / cnt_per_360_m3);
 
     if (deg_now != last_print_deg) {
       last_print_deg = deg_now;
@@ -712,14 +712,14 @@ void rotate_in_place_deg_blocking1(const float deg, const float rate_deg_s,
 
 
     // Ziel erreicht?
-    if (prog_use + tol_counts >= target_counts) {
+    if (prog + tol_counts >= target_counts) {
       sync_pulse_ms(1);
       break;
     }
 
     // Fortschritt-Watchdog (≥ 1° seit letzter Marke?)
-    if (prog_use >= last_prog_counts + (min_step_counts ? min_step_counts : 1u)) {
-      last_prog_counts = prog_use;
+    if (prog >= last_prog_counts + (min_step_counts ? min_step_counts : 1u)) {
+      last_prog_counts = prog;
       last_prog_t      = t;
     } else if ((t - last_prog_t) > STALL_DT_MS) {
       // Keine Fortschritte → sicher abbrechen

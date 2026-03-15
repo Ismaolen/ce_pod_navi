@@ -768,10 +768,10 @@ MotorDef get_motor_def(void) {
 	result.cur_pwm	  = 0;
 
 	result.last_spd_ctrl_err = 0;
-	result.spd_ctrl_err_sum  = 0.0;
+	result.spd_ctrl_err_sum  = 0.0f;
 
-	result.k_p = 7.0;
-	result.k_i = 0.02;
+	result.k_p = 7.0f;
+	result.k_i = 0.02f;
 	result.k_d = 375;
 	// user changes: Das dämpft Peaks bei jedem einzelnen Encoder-Tick (kleines Messfenster).
 
@@ -796,18 +796,23 @@ PodDef get_pod_def(void) {
 	//result.baseline	 = 152.71;
 	// result.baseline	 = 151.71;
 	//result.baseline	 = 151.2;
-	result.baseline	 = 150.56;
+	// result.baseline	 = 150.56f; // 5646
+
+	// result.baseline	 = 150.6; // 5647
+	result.baseline	 = 150.64f; // 5649
+	// result.baseline	 = 150.67f; // 5650
+	// result.baseline	 = 150.666f; // 5650
 
 	result.wheel_radius = 24;
 
-	result.F1[0] = -1.0;
-	result.F1[1] =  0.0;
+	result.F1[0] = -1.0f;
+	result.F1[1] =  0.0f;
 
-	result.F2[0] = 0.5;
-	result.F2[1] = -sqrt(3.0)/2.0;
+	result.F2[0] = 0.5f;
+	result.F2[1] = -sqrt(3.0)/2.0f;
 
-	result.F3[0] = 0.5;
-	result.F3[1] = sqrt(3.0)/2.0;
+	result.F3[0] = 0.5f;
+	result.F3[1] = sqrt(3.0)/2.0f;
 
 	result.safe_mode = false;
 
