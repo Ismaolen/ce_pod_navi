@@ -32,12 +32,10 @@ extern PodCtrlState pod_ctrl;
 #define CTRL_PERIOD_MS         20u     // Regler-Aufrufperiode (wie ~50 Hz)
 #define STALL_DT_MS            20000u   // 2s ohne Fortschritt -> Abbruch
 #define MIN_STEP_DEG           1.0f    // "Fortschritt" wird ab 1° gezählt
-//#define MIN_TOL_DEG            0.5f    // mind. 0.5° Toleranz beim Ziel // alt
-#define MIN_TOL_DEG            0.1f    // mind. 0.5° Toleranz beim Ziel // alt
-// #define STOP_CONFIRM_MS        800u    // nach STOP: bis zu 0.8s prüfen // alt
-#define STOP_CONFIRM_MS        2000u    // nach STOP: bis zu 0.8s prüfen // new
-// #define STOP_WIN_SIZE          5       // 3/5 Messungen müssen "still" sein // alt
-#define STOP_WIN_SIZE          7       // 3/5 Messungen müssen "still" sein // new
+// #define MIN_TOL_DEG            0.5f    // mind. 0.5° Toleranz beim Ziel // alt
+#define MIN_TOL_DEG            0.1f    // mind. 0.5° Toleranz beim Ziel // new
+#define STOP_CONFIRM_MS        800u    // nach STOP: bis zu 0.8s prüfen
+#define STOP_WIN_SIZE          5       // 3/5 Messungen müssen "still" sein
 // #define STOP_STILL_THRESH_CNT  2       // "still" = |Δcnt| <= 2 Counts je Probe alt
 #define STOP_STILL_THRESH_CNT  0       // "still" = |Δcnt| <= 2 Counts je Probe neu
 
