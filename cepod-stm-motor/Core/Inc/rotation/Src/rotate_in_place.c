@@ -444,8 +444,8 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     }
 
 
-    // Ziel erreicht?
-    if (prog + tol_counts >= target_counts) {
+    // Ziel erreicht? // Für die letzten Counts kein frühes REACH mehr
+    if (prog >= target_counts) {
       const uint32_t t_reach = HAL_GetTick();
       const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
 
