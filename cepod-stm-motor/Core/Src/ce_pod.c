@@ -410,7 +410,13 @@ void set_motor_pwm0(MotorDef *mdef, int16_t pwm)
 
 
 
+void motor_pid_reset(MotorDef *mdef)
+{
+	if (mdef == NULL) return;
 
+	mdef->spd_ctrl_err_sum  = 0;
+	mdef->last_spd_ctrl_err = 0;
+}
 
 void enable_speed_ctrl(MotorDef *mdef)
 {
@@ -796,13 +802,13 @@ PodDef get_pod_def(void) {
 	//result.baseline	 = 152.71;
 	// result.baseline	 = 151.71;
 	//result.baseline	 = 151.2;
-	// result.baseline	 = 150.56f; // 5646
+	result.baseline	 = 150.56f; // 5646
 
 	//result.baseline	 = 150.6; // 5647
 	// result.baseline	 = 150.54f; // 5645
 	// result.baseline	 = 150.46f; // 5642,25
 	// result.baseline	 = 150.08f; // 5628
-	result.baseline	 = 150.05f; // 5626
+	// result.baseline	 = 150.05f; // 5626
 	// result.baseline	 = 150.64f; // 5649
 	// result.baseline	 = 150.67f; // 5650
 	// result.baseline	 = 150.666f; // 5650

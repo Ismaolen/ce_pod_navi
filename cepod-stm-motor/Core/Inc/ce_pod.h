@@ -100,8 +100,7 @@ uint16_t get_encoder(MotorDef *mdef);
 	i.e., sets encoder value to 0
 */
 void reset_encoder(MotorDef *mdef);
-
-
+void motor_pid_reset(MotorDef *mdef);
 typedef struct {
 	// motor control
 	MotorDef *m1;
