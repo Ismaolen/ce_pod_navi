@@ -34,7 +34,7 @@ const int8_t   dir_sign        = 1;      // +1 oder -1
 // const uint32_t cnt_per_360_m3 = 5647; ///  Mit der größeren Batterie funktioniert es gut. // Die Abweichung ist sehr minimal bei der Drehung Drehung
 
 
-const uint32_t cnt_per_360_m3 = 5636;
+const uint32_t cnt_per_360_m3 = 5633;
 
 
 
