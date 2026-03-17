@@ -30,6 +30,9 @@ typedef struct {
 	uint32_t           last_time;
 	int16_t            cur_pwm;
 
+	// PWM vor Batterie-Kompensation
+	int16_t cur_pwm_nom;
+
 	int32_t            last_spd_ctrl_err;
 	int32_t            spd_ctrl_err_sum;
 
@@ -135,6 +138,9 @@ PodDef get_pod_def(void);
 void set_joint_movement(PodDef *pdef, float dir_speed[2], float rot_speed);
 
 
+void ce_pod_set_battery_voltage_mv(uint16_t mv); // aktuelle Batteriespannung setzen
+uint16_t ce_pod_get_battery_voltage_mv(void); // aktuelle Batteriespannung lesen
+float ce_pod_get_battery_scale(void); // aktuellen Batterie-Skalierungsfaktor lesen
 
 
 

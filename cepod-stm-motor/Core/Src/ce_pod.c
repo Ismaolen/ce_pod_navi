@@ -10,6 +10,7 @@
 /*#include "crc.h"*/
 #include "usbd_cdc_if.h"
 #include "sync_out.h"
+#include "conf/config.h"
 
 // ODOM-Statusbits
 #define ODOM_FLAG_SAFE_MODE  0x01  // Bit0: safe_mode aktiv (Motoren gesperrt)
@@ -40,7 +41,8 @@ typedef struct {
 static TxRing g_tx = {0};
 static uint16_t g_seq = 0;
 
-
+static uint16_t g_bat_mv = 0;	// letzte Batteriespannung in mV
+static float    g_bat_scale = 1.0f;	// PWM-Korrekturfaktor aus Batteriespannung
 
 /*static inline uint16_t crc16_hw_ccitt(const void *buf, uint32_t len_bytes)
 {
@@ -70,7 +72,29 @@ static uint16_t crc16_ccitt(const uint8_t *data, uint16_t len)
 
 
 
+void ce_pod_set_battery_voltage_mv(uint16_t mv)
+{
+	if (mv == 0u) return; // ungültige Messung ignorieren
 
+	g_bat_mv = mv;		// aktuelle Batteriespannung speichern
+
+	float s = (float)VBAT_NOMINAL_MV / (float)mv; // Spannung auf Referenz normieren
+
+	if (s < VBAT_SCALE_MIN) s = VBAT_SCALE_MIN; // Skalierung nach unten begrenzen
+	if (s > VBAT_SCALE_MAX) s = VBAT_SCALE_MAX; // Skalierung nach oben begrenzen
+
+	g_bat_scale = s; // neuen Batterie-Faktor übernehmen
+}
+
+uint16_t ce_pod_get_battery_voltage_mv(void)
+{
+	return g_bat_mv;	 // letzte gemessene Batteriespannung
+}
+
+float ce_pod_get_battery_scale(void)
+{
+	return g_bat_scale;		// aktueller PWM-Korrekturfaktor
+}
 
 void timer6_start_free_running(void)
 {
@@ -430,13 +454,14 @@ void enable_speed_ctrl(MotorDef *mdef)
 	reset_encoder(mdef);
 
 	mdef->cur_speed	= 0;
-	mdef->cur_pwm	  = 0;
+	mdef->cur_pwm	  = 0; // reale PWM zurücksetzen
 	mdef->speed_target = 0;
 	mdef->last_spd_ctrl_err = 0;
 	mdef->spd_ctrl_err_sum  = 0.0;
 	mdef->last_enc	 = get_encoder(mdef);
 	mdef->last_time	= HAL_GetTick();
 	mdef->speed_ctrl   = true;
+	mdef->cur_pwm_nom  = 0; // nominale PWM zurücksetzen
 }
 
 void disable_speed_ctrl(MotorDef *mdef)
@@ -533,14 +558,26 @@ void speed_ctrl_step(MotorDef *mdef)
     if (mdef->spd_ctrl_err_sum < -32767) mdef->spd_ctrl_err_sum = -32767;
 
     /* PID → PWM-Inkrement  */
-    float pwm_update =
-        (float)speed_ctrl_err            * mdef->k_p +
-        (float)mdef->spd_ctrl_err_sum    * mdef->k_i +
-        err_delta                        * mdef->k_d;
+	// PID-Anteil für die nominale PWM berechnen
+	float pwm_update =
+	   (float)speed_ctrl_err            * mdef->k_p +
+	   (float)(mdef->spd_ctrl_err_sum)  * mdef->k_i +
+	   err_delta                        * mdef->k_d;
 
-    int16_t new_pwm = (int16_t)((float)mdef->cur_pwm + pwm_update);
-    if (new_pwm >  1000) new_pwm =  1000;
-    if (new_pwm < -1000) new_pwm = -1000;
+	// Reglerausgang ohne Batterie-Kompensation fortschreiben
+	int16_t new_pwm_nom = (int16_t)lroundf((float)mdef->cur_pwm_nom + pwm_update);
+
+	if (new_pwm_nom >  1000) new_pwm_nom =  1000; // nominale PWM begrenzen
+	if (new_pwm_nom < -1000) new_pwm_nom = -1000; // nominale PWM begrenzen
+
+	mdef->cur_pwm_nom = new_pwm_nom; // nominale PWM speichern
+
+	/* 2) Batterie-Kompensation auf den real ausgegebenen PWM-Wert */
+	// Batterie-Kompensation auf die reale PWM anwenden
+	int16_t new_pwm = (int16_t)lroundf((float)new_pwm_nom * g_bat_scale);
+
+	if (new_pwm >  1000) new_pwm =  1000; // reale PWM begrenzen
+	if (new_pwm < -1000) new_pwm = -1000; // reale PWM begrenzen
 
     /* Zustände committen und ausgeben */
     mdef->last_enc  = cur_enc;
@@ -807,9 +844,9 @@ PodDef get_pod_def(void) {
 	//result.baseline	 = 150.6; // 5647
 	// result.baseline	 = 150.54f; // 5645
 	// result.baseline	 = 150.46f; // 5642,25
-	result.baseline	 = 150.3f; // 5636,25
-	// result.baseline	 = 150.08f; // 5628
-	// result.baseline	 = 150.05f; // 5626
+	// result.baseline	 = 150.3f; // 5636,25
+	result.baseline	 = 150.08f; // 5628
+	//result.baseline	 = 150.03f; // 5626
 	// result.baseline	 = 150.64f; // 5649
 	// result.baseline	 = 150.67f; // 5650
 	// result.baseline	 = 150.666f; // 5650

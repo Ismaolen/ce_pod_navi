@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "adc.h"
 #include "rotation/Inc/usb_ring.h"
 
 
@@ -223,8 +224,16 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   const double target_counts_d = ((double)cnt_per_360_m3) * ((double)deg / 360.0);
   const uint32_t target_counts = (uint32_t)llround(target_counts_d);
 
-  // 2) sehr langsame Winkelgeschwindigkeit in rad/s
-  const float omega = (rate_deg_s * (float)M_PI) / 180.0f;
+  // 2) Winkelgeschwindigkeit in rad/s
+  // const float omega = (rate_deg_s * (float)M_PI) / 180.0f;
+
+  const float omega_fast = (rate_deg_s * (float)M_PI) / 180.0f;       // normale Drehgeschwindigkeit
+  const float omega_fine = (ROT_FINE_RATE_DEG_S * (float)M_PI) / 180.0f; // langsame Drehgeschwindigkeit für die Endphase
+
+  const uint32_t fine_start_counts =
+    (target_counts > ROT_FINE_MARGIN_CNT) ? (target_counts - ROT_FINE_MARGIN_CNT) : 0u;
+
+  bool fine_phase = false;
 
   // 3) Derived helper: Counts pro Grad, min. Fortschritt & Toleranz in Counts
   const double cnt_per_deg_d   = (cnt_per_360_m3 / 360.0);
@@ -248,7 +257,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
   // 5) In-place drehen (x=y=0)
   float dir_xy[2] = {0.0f, 0.0f};
-  set_joint_movement(&pod, dir_xy, ((float)dir_sign) * omega);
+  set_joint_movement(&pod, dir_xy, ((float)dir_sign) * omega_fast);
 
   // 6) Start-Referenz & Zeitleisten
   const uint16_t c10 = get_encoder(pod.m1);
@@ -266,11 +275,48 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   uint32_t last_dbg_t = t_start;
 
 
+  uint32_t last_bat_dbg_t = t_start;   // letzte Batterie-Debugausgabe
+  uint16_t bat_raw_mv = 0u;            // letzte rohe Batteriespannung
+
+  uint32_t last_bat_ms = t_start; // Zeitpunkt der letzten Batteriespannungs-Messung
+  float    bat_filt_mv = 0.0f;  // gefilterte Batteriespannung in mV
+
+  /* Startwert setzen, damit die erste Regelphase schon kompensiert ist */
+  {
+    uint16_t bat_mv0 = MeasureBatteryVoltage();
+    if (bat_mv0 > 0u) {
+      bat_filt_mv = (float)bat_mv0;             // Filter mit erstem Messwert starten
+      ce_pod_set_battery_voltage_mv(bat_mv0);   // Batterie-Faktor sofort setzen
+    }
+  }
+
 
   for (;;)
   {
     const uint32_t t = HAL_GetTick();
+
+    // Batteriespannung nur in größerem Abstand aktualisieren
+    if ((t - last_bat_ms) >= VBAT_UPDATE_MS) {
+      last_bat_ms = t;
+
+      uint16_t bat_mv = MeasureBatteryVoltage();
+      bat_raw_mv = bat_mv;   // letzten Rohwert für Debug merken
+      if (bat_mv > 0u) {
+        if (bat_filt_mv <= 0.0f) {
+          bat_filt_mv = (float)bat_mv;    // ersten gültigen Wert direkt übernehmen
+        } else {
+          bat_filt_mv += VBAT_ALPHA * ((float)bat_mv - bat_filt_mv);  // Spannung glätten
+        }
+
+        ce_pod_set_battery_voltage_mv((uint16_t)lroundf(bat_filt_mv));  // neuen Batterie-Faktor setzen
+      }
+    }
+
+
     pod_ctrl.last_heartbeat = t;   // Heartbeat füttern, damit safe_mode NICHT triggert
+
+
+
 
     // ===== Heartbeat selbst füttern (damit safe_mode nicht greift) =====
 
@@ -357,6 +403,18 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     // Average Fortschritt (robuster als nur ein Rad)
     const uint32_t prog = median3_u32(u1, u2, u3);
 
+    if (!fine_phase && prog >= fine_start_counts) {
+      fine_phase = true;
+
+      set_joint_movement(&pod, dir_xy, ((float)dir_sign) * omega_fine);
+
+      printf("[ROT] FINE t=%lu prog=%lu fine_start=%lu rate=%.2f\r\n",
+             (unsigned long)(t - t_start),
+             (unsigned long)prog,
+             (unsigned long)fine_start_counts,
+             (double)ROT_FINE_RATE_DEG_S);
+    }
+
     /*
     // Minimum der drei (konservativstes Rad)
     uint32_t prog_min = u1;
@@ -372,11 +430,11 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 */
 
 
-    // ===== Look-Ahead/Toleranz wie Python =====
+    // ===== Look-Ahead/Toleranz =====
     // physikalisch erwartete Zunahme bis zum nächsten steuernden Schritt (2*Compare pro Periode berücksichtigen
     // ist hier nicht nötig, da wir in 'ω' denken): step_a = |ω| * dt
     // const float    step_a_rad  = fabsf(omega) * dt_s * 1.2f; // *1.2 "look ahead"
-    const float    step_a_rad  = fabsf(omega) * dt_s * 0.6f; // *1.2 "look ahead"
+    const float    step_a_rad  = fabsf(omega_fast) * dt_s * 0.6f; // *1.2 "look ahead"
     const double   step_a_deg  = (double)step_a_rad * (180.0 / M_PI);
     const uint32_t step_a_cnt  = (uint32_t)llround(step_a_deg * cnt_per_deg_d);
 
@@ -409,6 +467,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
     //}
 
+
     // New ab 10.03 für die Ausgabe pro neu erreichtem Grad
     // static int32_t last_print_deg = 0;
     static int32_t last_print_deg = -1;
@@ -420,7 +479,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       last_print_deg = deg_now;
       printf("[MOT] deg=%ld\r\n", (long)deg_now);
     }
-
 
 
     usb_tx_service();
@@ -437,6 +495,20 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
        (long)err_cnt,
        (unsigned long)tol_counts);
     }
+
+    if ((t - last_bat_dbg_t) >= 3000u) {   // alle 1 s
+      last_bat_dbg_t = t;
+
+      printf("[BAT] t=%lu raw=%umV filt=%.0fmV scale=%.3f phase=%s prog=%lu/%lu\r\n",
+             (unsigned long)(t - t_start),
+             (unsigned)bat_raw_mv,
+             (double)bat_filt_mv,
+             (double)ce_pod_get_battery_scale(),
+             fine_phase ? "FINE" : "FAST",
+             (unsigned long)prog,
+             (unsigned long)target_counts);
+    }
+
 
     // 10-ms-Takt einhalten – im Wait noch mal TX pumpen #2#
     while (HAL_GetTick() - t < 1) {
@@ -639,23 +711,4 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   *(motor3.in1_ccr) = *(motor3.in2_ccr) = 0;
 
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
