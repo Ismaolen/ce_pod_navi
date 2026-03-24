@@ -37,12 +37,12 @@ extern PodCtrlState pod_ctrl;
 #define STOP_CONFIRM_MS        2000u    // nach STOP: bis zu 0.8s prüfen
 #define STOP_WIN_SIZE          7       // 3/5 Messungen müssen "still" sein
 // #define STOP_STILL_THRESH_CNT  2       // "still" = |Δcnt| <= 2 Counts je Probe alt
-#define STOP_STILL_THRESH_CNT  1      // "still" = |Δcnt| <= 2 Counts je Probe neu
+#define STOP_STILL_THRESH_CNT  2      // "still" = |Δcnt| <= 2 Counts je Probe neu
 
-#define ROT_FINE_MARGIN_CNT   20u    // ab target-20 Counts in die Feinphase
+#define ROT_FINE_MARGIN_CNT   40u    // ab target-20 Counts in die Feinphase
 #define ROT_FINE_RATE_DEG_S   2.0f   // langsame Endphase
 
-
+#define ENC_MODE_COUNT_SCALE  2.0f
 
 
 #define VBAT_UPDATE_MS      100u    // Batterie alle 100 ms aktualisieren

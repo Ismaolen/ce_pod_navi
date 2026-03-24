@@ -796,7 +796,7 @@ MotorDef get_motor_def(void) {
 	result.encoder		 = NULL;
 
 	result.max_speed			  = 270;
-	result.enc_steps_per_rotation = 900;
+	result.enc_steps_per_rotation = 1800;
 
 	result.enabled	  = false;
 	result.speed_ctrl   = false;
@@ -813,9 +813,9 @@ MotorDef get_motor_def(void) {
 	result.last_spd_ctrl_err = 0;
 	result.spd_ctrl_err_sum  = 0.0f;
 
-	result.k_p = 7.0f;
-	result.k_i = 0.02f;
-	result.k_d = 375;
+	result.k_p = 3.5f;
+	result.k_i = 0.01f;
+	result.k_d = 188.0f;
 	// user changes: Das dämpft Peaks bei jedem einzelnen Encoder-Tick (kleines Messfenster).
 
 	/*

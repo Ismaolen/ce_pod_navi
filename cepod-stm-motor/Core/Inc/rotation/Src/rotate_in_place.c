@@ -129,10 +129,12 @@ static void encoder_ab_sim_update(uint32_t now_ms)
   }
 
   float cps_abs = (float)dcnt_acc * (1000.0f / (float)ms_acc);
+  float cps_abs_phys = cps_abs / ENC_MODE_COUNT_SCALE;
+
   dcnt_acc = 0;
   ms_acc   = 0;
 
-  float toggle_rate = cps_abs;
+  float toggle_rate = cps_abs_phys;
 
 
   if (toggle_rate < 0.1f) {   // wirklich still
@@ -212,6 +214,12 @@ static inline uint32_t median3_u32(uint32_t a, uint32_t b, uint32_t c)
   if (a > b) { uint32_t t=a; a=b; b=t; }
   return b;
 }
+
+
+
+
+
+
 
 
 void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
@@ -414,21 +422,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
              (unsigned long)fine_start_counts,
              (double)ROT_FINE_RATE_DEG_S);
     }
-
-    /*
-    // Minimum der drei (konservativstes Rad)
-    uint32_t prog_min = u1;
-    if (u2 < prog_min) prog_min = u2;
-    if (u3 < prog_min) prog_min = u3;
-
-    // Wenn jemand deutlich hinterherhinkt -> konservativer werden
-    // 20 counts ist nur ein Startwert
-    uint32_t prog_use = prog_med;
-    if (prog_min + 20u < prog_med) {
-      prog_use = prog_min;
-    }
-*/
-
 
     // ===== Look-Ahead/Toleranz =====
     // physikalisch erwartete Zunahme bis zum nächsten steuernden Schritt (2*Compare pro Periode berücksichtigen

@@ -1,0 +1,261 @@
+diff --git a/cepod-stm-motor/.settings/language.settings.xml b/cepod-stm-motor/.settings/language.settings.xml
+index 2859b2a..f925b3c 100644
+--- a/cepod-stm-motor/.settings/language.settings.xml
++++ b/cepod-stm-motor/.settings/language.settings.xml
+@@ -5,7 +5,7 @@
+ 			<provider copy-of="extension" id="org.eclipse.cdt.ui.UserLanguageSettingsProvider"/>
+ 			<provider-reference id="org.eclipse.cdt.core.ReferencedProjectsLanguageSettingsProvider" ref="shared-provider"/>
+ 			<provider-reference id="org.eclipse.cdt.managedbuilder.core.MBSLanguageSettingsProvider" ref="shared-provider"/>
+-			<provider class="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" console="false" env-hash="-1344546829382020893" id="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" keep-relative-paths="false" name="MCU ARM GCC Built-in Compiler Settings" parameter="${COMMAND} ${FLAGS} -E -P -v -dD &quot;${INPUTS}&quot;" prefer-non-shared="true">
++			<provider class="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" console="false" env-hash="-476278048497970090" id="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" keep-relative-paths="false" name="MCU ARM GCC Built-in Compiler Settings" parameter="${COMMAND} ${FLAGS} -E -P -v -dD &quot;${INPUTS}&quot;" prefer-non-shared="true">
+ 				<language-scope id="org.eclipse.cdt.core.gcc"/>
+ 				<language-scope id="org.eclipse.cdt.core.g++"/>
+ 			</provider>
+@@ -16,7 +16,7 @@
+ 			<provider copy-of="extension" id="org.eclipse.cdt.ui.UserLanguageSettingsProvider"/>
+ 			<provider-reference id="org.eclipse.cdt.core.ReferencedProjectsLanguageSettingsProvider" ref="shared-provider"/>
+ 			<provider-reference id="org.eclipse.cdt.managedbuilder.core.MBSLanguageSettingsProvider" ref="shared-provider"/>
+-			<provider class="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" console="false" env-hash="-1344546829382020893" id="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" keep-relative-paths="false" name="MCU ARM GCC Built-in Compiler Settings" parameter="${COMMAND} ${FLAGS} -E -P -v -dD &quot;${INPUTS}&quot;" prefer-non-shared="true">
++			<provider class="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" console="false" env-hash="-476278048497970090" id="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" keep-relative-paths="false" name="MCU ARM GCC Built-in Compiler Settings" parameter="${COMMAND} ${FLAGS} -E -P -v -dD &quot;${INPUTS}&quot;" prefer-non-shared="true">
+ 				<language-scope id="org.eclipse.cdt.core.gcc"/>
+ 				<language-scope id="org.eclipse.cdt.core.g++"/>
+ 			</provider>
+diff --git a/cepod-stm-motor/Core/Inc/conf/config.c b/cepod-stm-motor/Core/Inc/conf/config.c
+index 8473dbc..9f0e277 100644
+--- a/cepod-stm-motor/Core/Inc/conf/config.c
++++ b/cepod-stm-motor/Core/Inc/conf/config.c
+@@ -34,7 +34,7 @@ const int8_t   dir_sign        = 1;      // +1 oder -1
+ // const uint32_t cnt_per_360_m3 = 5647; ///  Mit der größeren Batterie funktioniert es gut. // Die Abweichung ist sehr minimal bei der Drehung Drehung
+ 
+ 
+-const uint32_t cnt_per_360_m3 = 5633;
++const uint32_t cnt_per_360_m3 = 11235;
+ 
+ 
+ 
+diff --git a/cepod-stm-motor/Core/Inc/conf/config.h b/cepod-stm-motor/Core/Inc/conf/config.h
+index e7959ac..e0ac14a 100644
+--- a/cepod-stm-motor/Core/Inc/conf/config.h
++++ b/cepod-stm-motor/Core/Inc/conf/config.h
+@@ -37,12 +37,12 @@ extern PodCtrlState pod_ctrl;
+ #define STOP_CONFIRM_MS        2000u    // nach STOP: bis zu 0.8s prüfen
+ #define STOP_WIN_SIZE          7       // 3/5 Messungen müssen "still" sein
+ // #define STOP_STILL_THRESH_CNT  2       // "still" = |Δcnt| <= 2 Counts je Probe alt
+-#define STOP_STILL_THRESH_CNT  1      // "still" = |Δcnt| <= 2 Counts je Probe neu
++#define STOP_STILL_THRESH_CNT  2      // "still" = |Δcnt| <= 2 Counts je Probe neu
+ 
+-#define ROT_FINE_MARGIN_CNT   20u    // ab target-20 Counts in die Feinphase
++#define ROT_FINE_MARGIN_CNT   40u    // ab target-20 Counts in die Feinphase
+ #define ROT_FINE_RATE_DEG_S   2.0f   // langsame Endphase
+ 
+-
++#define ENC_MODE_COUNT_SCALE  2.0f
+ 
+ 
+ #define VBAT_UPDATE_MS      100u    // Batterie alle 100 ms aktualisieren
+diff --git a/cepod-stm-motor/Core/Inc/rotation/Src/rotate_in_place.c b/cepod-stm-motor/Core/Inc/rotation/Src/rotate_in_place.c
+index 9ad2d3e..6df505b 100644
+--- a/cepod-stm-motor/Core/Inc/rotation/Src/rotate_in_place.c
++++ b/cepod-stm-motor/Core/Inc/rotation/Src/rotate_in_place.c
+@@ -129,10 +129,12 @@ static void encoder_ab_sim_update(uint32_t now_ms)
+   }
+ 
+   float cps_abs = (float)dcnt_acc * (1000.0f / (float)ms_acc);
++  float cps_abs_phys = cps_abs / ENC_MODE_COUNT_SCALE;
++
+   dcnt_acc = 0;
+   ms_acc   = 0;
+ 
+-  float toggle_rate = cps_abs;
++  float toggle_rate = cps_abs_phys;
+ 
+ 
+   if (toggle_rate < 0.1f) {   // wirklich still
+@@ -214,6 +216,12 @@ static inline uint32_t median3_u32(uint32_t a, uint32_t b, uint32_t c)
+ }
+ 
+ 
++
++
++
++
++
++
+ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
+                                          const uint32_t cnt_per_360_m3,
+                                          int8_t  dir_sign)   // +1 / -1
+@@ -415,21 +423,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
+              (double)ROT_FINE_RATE_DEG_S);
+     }
+ 
+-    /*
+-    // Minimum der drei (konservativstes Rad)
+-    uint32_t prog_min = u1;
+-    if (u2 < prog_min) prog_min = u2;
+-    if (u3 < prog_min) prog_min = u3;
+-
+-    // Wenn jemand deutlich hinterherhinkt -> konservativer werden
+-    // 20 counts ist nur ein Startwert
+-    uint32_t prog_use = prog_med;
+-    if (prog_min + 20u < prog_med) {
+-      prog_use = prog_min;
+-    }
+-*/
+-
+-
+     // ===== Look-Ahead/Toleranz =====
+     // physikalisch erwartete Zunahme bis zum nächsten steuernden Schritt (2*Compare pro Periode berücksichtigen
+     // ist hier nicht nötig, da wir in 'ω' denken): step_a = |ω| * dt
+diff --git a/cepod-stm-motor/Core/Src/ce_pod.c b/cepod-stm-motor/Core/Src/ce_pod.c
+index d4ac4b6..a48ec70 100644
+--- a/cepod-stm-motor/Core/Src/ce_pod.c
++++ b/cepod-stm-motor/Core/Src/ce_pod.c
+@@ -796,7 +796,7 @@ MotorDef get_motor_def(void) {
+ 	result.encoder		 = NULL;
+ 
+ 	result.max_speed			  = 270;
+-	result.enc_steps_per_rotation = 900;
++	result.enc_steps_per_rotation = 1800;
+ 
+ 	result.enabled	  = false;
+ 	result.speed_ctrl   = false;
+@@ -813,9 +813,9 @@ MotorDef get_motor_def(void) {
+ 	result.last_spd_ctrl_err = 0;
+ 	result.spd_ctrl_err_sum  = 0.0f;
+ 
+-	result.k_p = 7.0f;
+-	result.k_i = 0.02f;
+-	result.k_d = 375;
++	result.k_p = 3.5f;
++	result.k_i = 0.01f;
++	result.k_d = 188.0f;
+ 	// user changes: Das dämpft Peaks bei jedem einzelnen Encoder-Tick (kleines Messfenster).
+ 
+ 	/*
+diff --git a/cepod-stm-motor/Core/Src/main.c b/cepod-stm-motor/Core/Src/main.c
+index bd02e83..389e180 100644
+--- a/cepod-stm-motor/Core/Src/main.c
++++ b/cepod-stm-motor/Core/Src/main.c
+@@ -83,7 +83,9 @@ static inline void encoder_ab_sim_init(void)
+   // Anfangswerte: sicherer 50%-Quadratur bei moderater Frequenz
+   TIM15->ARR  = 1000u;
+   TIM15->CCR1 = 0u;
+-  TIM15->CCR2 = (TIM15->ARR + 1u) / 2u;
++  // TIM15->CCR2 = (TIM15->ARR + 1u) / 2u;
++  // Bei Quadratur soll A und B typischerweise um 90° versetzt werden, nicht um 180°.
++  TIM15->CCR2 = (TIM15->ARR + 1u) / 4u;
+   TIM15->EGR  = TIM_EGR_UG;
+ }
+ /* USER CODE END 0 */
+diff --git a/cepod-stm-motor/Core/Src/tim.c b/cepod-stm-motor/Core/Src/tim.c
+index b67af3b..da36fc5 100644
+--- a/cepod-stm-motor/Core/Src/tim.c
++++ b/cepod-stm-motor/Core/Src/tim.c
+@@ -137,15 +137,15 @@ void MX_TIM2_Init(void)
+   htim2.Init.Period = 65535;
+   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+-  sConfig.EncoderMode = TIM_ENCODERMODE_TI1;
++  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+   sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+   sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+   sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+-  sConfig.IC1Filter = 0;
++  sConfig.IC1Filter = 4;
+   sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+   sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+   sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+-  sConfig.IC2Filter = 0;
++  sConfig.IC2Filter = 4;
+   if (HAL_TIM_Encoder_Init(&htim2, &sConfig) != HAL_OK)
+   {
+     Error_Handler();
+@@ -181,15 +181,15 @@ void MX_TIM3_Init(void)
+   htim3.Init.Period = 65535;
+   htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+   htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+-  sConfig.EncoderMode = TIM_ENCODERMODE_TI1;
++  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+   sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+   sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+   sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+-  sConfig.IC1Filter = 0;
++  sConfig.IC1Filter = 4;
+   sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+   sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+   sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+-  sConfig.IC2Filter = 0;
++  sConfig.IC2Filter = 4;
+   if (HAL_TIM_Encoder_Init(&htim3, &sConfig) != HAL_OK)
+   {
+     Error_Handler();
+@@ -225,15 +225,15 @@ void MX_TIM4_Init(void)
+   htim4.Init.Period = 65535;
+   htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+   htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+-  sConfig.EncoderMode = TIM_ENCODERMODE_TI1;
++  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+   sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+   sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+   sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+-  sConfig.IC1Filter = 0;
++  sConfig.IC1Filter = 4;
+   sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+   sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+   sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+-  sConfig.IC2Filter = 0;
++  sConfig.IC2Filter = 4;
+   if (HAL_TIM_Encoder_Init(&htim4, &sConfig) != HAL_OK)
+   {
+     Error_Handler();
+diff --git a/cepod-stm-motor/cepod-stm-motor.ioc b/cepod-stm-motor/cepod-stm-motor.ioc
+index 453975d..faa2c57 100644
+--- a/cepod-stm-motor/cepod-stm-motor.ioc
++++ b/cepod-stm-motor/cepod-stm-motor.ioc
+@@ -181,7 +181,7 @@ ProjectManager.FreePins=false
+ ProjectManager.HalAssertFull=false
+ ProjectManager.HeapSize=0x200
+ ProjectManager.KeepUserCode=true
+-ProjectManager.LastFirmware=true
++ProjectManager.LastFirmware=false
+ ProjectManager.LibraryCopy=1
+ ProjectManager.MainLocation=Core/Src
+ ProjectManager.NoMain=false
+@@ -289,12 +289,12 @@ TIM15.PeriodNoDither=4999
+ TIM15.Prescaler=169
+ TIM15.PulseNoDither_1=0
+ TIM15.PulseNoDither_2=2500
+-TIM2.EncoderMode=TIM_ENCODERMODE_TI1
++TIM2.EncoderMode=TIM_ENCODERMODE_TI12
+ TIM2.IPParameters=PeriodNoDither,EncoderMode
+ TIM2.PeriodNoDither=65535
+-TIM3.EncoderMode=TIM_ENCODERMODE_TI1
++TIM3.EncoderMode=TIM_ENCODERMODE_TI12
+ TIM3.IPParameters=EncoderMode
+-TIM4.EncoderMode=TIM_ENCODERMODE_TI1
++TIM4.EncoderMode=TIM_ENCODERMODE_TI12
+ TIM4.IPParameters=EncoderMode
+ TIM6.IPParameters=Prescaler
+ TIM6.Prescaler=169
+diff --git a/cepod-stm-tof/.settings/language.settings.xml b/cepod-stm-tof/.settings/language.settings.xml
+index 1d595d9..4c4bd44 100644
+--- a/cepod-stm-tof/.settings/language.settings.xml
++++ b/cepod-stm-tof/.settings/language.settings.xml
+@@ -5,7 +5,7 @@
+ 			<provider copy-of="extension" id="org.eclipse.cdt.ui.UserLanguageSettingsProvider"/>
+ 			<provider-reference id="org.eclipse.cdt.core.ReferencedProjectsLanguageSettingsProvider" ref="shared-provider"/>
+ 			<provider-reference id="org.eclipse.cdt.managedbuilder.core.MBSLanguageSettingsProvider" ref="shared-provider"/>
+-			<provider class="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" console="false" env-hash="-1344546829382020893" id="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" keep-relative-paths="false" name="MCU ARM GCC Built-in Compiler Settings" parameter="${COMMAND} ${FLAGS} -E -P -v -dD &quot;${INPUTS}&quot;" prefer-non-shared="true">
++			<provider class="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" console="false" env-hash="-476278048497970090" id="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" keep-relative-paths="false" name="MCU ARM GCC Built-in Compiler Settings" parameter="${COMMAND} ${FLAGS} -E -P -v -dD &quot;${INPUTS}&quot;" prefer-non-shared="true">
+ 				<language-scope id="org.eclipse.cdt.core.gcc"/>
+ 				<language-scope id="org.eclipse.cdt.core.g++"/>
+ 			</provider>
+@@ -16,7 +16,7 @@
+ 			<provider copy-of="extension" id="org.eclipse.cdt.ui.UserLanguageSettingsProvider"/>
+ 			<provider-reference id="org.eclipse.cdt.core.ReferencedProjectsLanguageSettingsProvider" ref="shared-provider"/>
+ 			<provider-reference id="org.eclipse.cdt.managedbuilder.core.MBSLanguageSettingsProvider" ref="shared-provider"/>
+-			<provider class="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" console="false" env-hash="-1316103484950250711" id="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" keep-relative-paths="false" name="MCU ARM GCC Built-in Compiler Settings" parameter="${COMMAND} ${FLAGS} -E -P -v -dD &quot;${INPUTS}&quot;" prefer-non-shared="true">
++			<provider class="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" console="false" env-hash="-447834704066199908" id="com.st.stm32cube.ide.mcu.toolchain.armnone.setup.CrossBuiltinSpecsDetector" keep-relative-paths="false" name="MCU ARM GCC Built-in Compiler Settings" parameter="${COMMAND} ${FLAGS} -E -P -v -dD &quot;${INPUTS}&quot;" prefer-non-shared="true">
+ 				<language-scope id="org.eclipse.cdt.core.gcc"/>
+ 				<language-scope id="org.eclipse.cdt.core.g++"/>
+ 			</provider>

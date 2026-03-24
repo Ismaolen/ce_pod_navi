@@ -83,7 +83,9 @@ static inline void encoder_ab_sim_init(void)
   // Anfangswerte: sicherer 50%-Quadratur bei moderater Frequenz
   TIM15->ARR  = 1000u;
   TIM15->CCR1 = 0u;
-  TIM15->CCR2 = (TIM15->ARR + 1u) / 2u;
+  // TIM15->CCR2 = (TIM15->ARR + 1u) / 2u;
+  // Bei Quadratur soll A und B typischerweise um 90° versetzt werden, nicht um 180°.
+  TIM15->CCR2 = (TIM15->ARR + 1u) / 4u;
   TIM15->EGR  = TIM_EGR_UG;
 }
 /* USER CODE END 0 */
