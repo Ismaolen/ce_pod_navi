@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "adc.h"
 #include "rotation/Inc/usb_ring.h"
 
 
@@ -212,6 +213,17 @@ static inline uint32_t median3_u32(uint32_t a, uint32_t b, uint32_t c)
   return b;
 }
 
+static Millivolt MeasureBatteryVoltageAvg(uint8_t n)
+{
+  if (n == 0) n = 1;
+
+  uint32_t sum = 0;
+  for (uint8_t i = 0; i < n; ++i) {
+    sum += (uint32_t)MeasureBatteryVoltage();
+  }
+
+  return (Millivolt)(sum / n);
+}
 
 void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
                                          const uint32_t cnt_per_360_m3,
@@ -266,6 +278,21 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   uint32_t last_dbg_t = t_start;
 
 
+  // ===== Batterie-Debug =====
+  // Einmalige Startmessung der Batteriespannung
+  const Millivolt bat_start_mv = MeasureBatteryVoltageAvg(16);
+
+  // Letzter gemessener Wert während der Drehung
+  Millivolt bat_last_mv = bat_start_mv;
+
+  // Kleinster und größter gemessener Wert während der Drehung
+  Millivolt bat_min_mv  = bat_start_mv;
+  Millivolt bat_max_mv  = bat_start_mv;
+
+  // Zeitmarke für die periodische Batterie-Debug-Ausgabe
+  // -> damit nicht in jedem Loop gemessen/gedruckt wird
+  uint32_t last_bat_dbg_t = t_start;
+
 
   for (;;)
   {
@@ -319,6 +346,9 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
         printf("[ROT] ENC0 c1=%u c2=%u c3=%u t0=%lu\r\n",
                (unsigned)c10, (unsigned)c20, (unsigned)c30, (unsigned long)t_start);
 
+        // Batterie-Startwert einmal ausgeben
+        // So sieht man in den Tests direkt, mit welcher Spannung die Drehung begonnen hat
+        printf("[BAT] START bat=%lumV\r\n", (unsigned long)bat_start_mv);
         //tim6_delay_ms(20);
       }
       speed_ctrl_step(&motor1);
@@ -424,6 +454,32 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
 
     usb_tx_service();
+
+
+    // ===== Batterie-Debug nur selten ausgeben =====
+    // Nicht in jedem Loop messen, sondern z. B. nur einmal pro 2-Sekunde.
+    // Grund: MeasureBatteryVoltage() ist blockierend und soll die Regelung nicht stören.
+    if ((t - last_bat_dbg_t) >= 2000u) {
+      last_bat_dbg_t = t;
+
+      // Aktuelle Batteriespannung messen
+      const Millivolt bat_mv = MeasureBatteryVoltageAvg(16);
+      bat_last_mv = bat_mv;
+
+      // Min/Max während dieser Drehung mitführen
+      if (bat_mv < bat_min_mv) bat_min_mv = bat_mv;
+      if (bat_mv > bat_max_mv) bat_max_mv = bat_mv;
+
+      // Aktuellen Fortschritt zusätzlich mit ausgeben,
+      // damit man Batteriespannung und Drehfortschritt zusammen sehen kann
+      const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
+
+      printf("[BAT] t=%lu bat=%lumV prog=%lu (%.2fdeg)\r\n",
+             (unsigned long)(t - t_start),
+             (unsigned long)bat_mv,
+             (unsigned long)prog,
+             deg_prog);
+    }
 
     if ((t - last_dbg_t) >= 500u) {  // alle 500 ms
       last_dbg_t = t;
@@ -616,7 +672,16 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
          (unsigned long)prog_end, deg_end, (double)deg, deg_err,
          (unsigned long)u1_end, (unsigned long)u2_end, (unsigned long)u3_end);
 
-
+  // Batterie-Zusammenfassung für diese Drehung
+  // start = Spannung vor Beginn
+  // last  = zuletzt gemessener Wert
+  // min   = kleinster Wert während der Drehung
+  // max   = größter Wert während der Drehung
+  printf("[BAT] END start=%lumV last=%lumV min=%lumV max=%lumV\r\n",
+         (unsigned long)bat_start_mv,
+         (unsigned long)bat_last_mv,
+         (unsigned long)bat_min_mv,
+         (unsigned long)bat_max_mv);
 
 
 
