@@ -213,6 +213,17 @@ static inline uint32_t median3_u32(uint32_t a, uint32_t b, uint32_t c)
   return b;
 }
 
+static Millivolt MeasureBatteryVoltageAvg(uint8_t n)
+{
+  if (n == 0) n = 1;
+
+  uint32_t sum = 0;
+  for (uint8_t i = 0; i < n; ++i) {
+    sum += (uint32_t)MeasureBatteryVoltage();
+  }
+
+  return (Millivolt)(sum / n);
+}
 
 void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
                                          const uint32_t cnt_per_360_m3,
@@ -224,16 +235,8 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   const double target_counts_d = ((double)cnt_per_360_m3) * ((double)deg / 360.0);
   const uint32_t target_counts = (uint32_t)llround(target_counts_d);
 
-  // 2) Winkelgeschwindigkeit in rad/s
-  // const float omega = (rate_deg_s * (float)M_PI) / 180.0f;
-
-  const float omega_fast = (rate_deg_s * (float)M_PI) / 180.0f;       // normale Drehgeschwindigkeit
-  const float omega_fine = (ROT_FINE_RATE_DEG_S * (float)M_PI) / 180.0f; // langsame Drehgeschwindigkeit für die Endphase
-
-  const uint32_t fine_start_counts =
-    (target_counts > ROT_FINE_MARGIN_CNT) ? (target_counts - ROT_FINE_MARGIN_CNT) : 0u;
-
-  bool fine_phase = false;
+  // 2) sehr langsame Winkelgeschwindigkeit in rad/s
+  const float omega = (rate_deg_s * (float)M_PI) / 180.0f;
 
   // 3) Derived helper: Counts pro Grad, min. Fortschritt & Toleranz in Counts
   const double cnt_per_deg_d   = (cnt_per_360_m3 / 360.0);
@@ -257,7 +260,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
   // 5) In-place drehen (x=y=0)
   float dir_xy[2] = {0.0f, 0.0f};
-  set_joint_movement(&pod, dir_xy, ((float)dir_sign) * omega_fast);
+  set_joint_movement(&pod, dir_xy, ((float)dir_sign) * omega);
 
   // 6) Start-Referenz & Zeitleisten
   const uint16_t c10 = get_encoder(pod.m1);
@@ -275,48 +278,26 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   uint32_t last_dbg_t = t_start;
 
 
-  uint32_t last_bat_dbg_t = t_start;   // letzte Batterie-Debugausgabe
-  uint16_t bat_raw_mv = 0u;            // letzte rohe Batteriespannung
+  // ===== Batterie-Debug =====
+  // Einmalige Startmessung der Batteriespannung
+  const Millivolt bat_start_mv = MeasureBatteryVoltageAvg(16);
 
-  uint32_t last_bat_ms = t_start; // Zeitpunkt der letzten Batteriespannungs-Messung
-  float    bat_filt_mv = 0.0f;  // gefilterte Batteriespannung in mV
+  // Letzter gemessener Wert während der Drehung
+  Millivolt bat_last_mv = bat_start_mv;
 
-  /* Startwert setzen, damit die erste Regelphase schon kompensiert ist */
-  {
-    uint16_t bat_mv0 = MeasureBatteryVoltage();
-    if (bat_mv0 > 0u) {
-      bat_filt_mv = (float)bat_mv0;             // Filter mit erstem Messwert starten
-      ce_pod_set_battery_voltage_mv(bat_mv0);   // Batterie-Faktor sofort setzen
-    }
-  }
+  // Kleinster und größter gemessener Wert während der Drehung
+  Millivolt bat_min_mv  = bat_start_mv;
+  Millivolt bat_max_mv  = bat_start_mv;
+
+  // Zeitmarke für die periodische Batterie-Debug-Ausgabe
+  // -> damit nicht in jedem Loop gemessen/gedruckt wird
+  uint32_t last_bat_dbg_t = t_start;
 
 
   for (;;)
   {
     const uint32_t t = HAL_GetTick();
-
-    // Batteriespannung nur in größerem Abstand aktualisieren
-    if ((t - last_bat_ms) >= VBAT_UPDATE_MS) {
-      last_bat_ms = t;
-
-      uint16_t bat_mv = MeasureBatteryVoltage();
-      bat_raw_mv = bat_mv;   // letzten Rohwert für Debug merken
-      if (bat_mv > 0u) {
-        if (bat_filt_mv <= 0.0f) {
-          bat_filt_mv = (float)bat_mv;    // ersten gültigen Wert direkt übernehmen
-        } else {
-          bat_filt_mv += VBAT_ALPHA * ((float)bat_mv - bat_filt_mv);  // Spannung glätten
-        }
-
-        ce_pod_set_battery_voltage_mv((uint16_t)lroundf(bat_filt_mv));  // neuen Batterie-Faktor setzen
-      }
-    }
-
-
     pod_ctrl.last_heartbeat = t;   // Heartbeat füttern, damit safe_mode NICHT triggert
-
-
-
 
     // ===== Heartbeat selbst füttern (damit safe_mode nicht greift) =====
 
@@ -365,6 +346,9 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
         printf("[ROT] ENC0 c1=%u c2=%u c3=%u t0=%lu\r\n",
                (unsigned)c10, (unsigned)c20, (unsigned)c30, (unsigned long)t_start);
 
+        // Batterie-Startwert einmal ausgeben
+        // So sieht man in den Tests direkt, mit welcher Spannung die Drehung begonnen hat
+        printf("[BAT] START bat=%lumV\r\n", (unsigned long)bat_start_mv);
         //tim6_delay_ms(20);
       }
       speed_ctrl_step(&motor1);
@@ -403,18 +387,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     // Average Fortschritt (robuster als nur ein Rad)
     const uint32_t prog = median3_u32(u1, u2, u3);
 
-    if (!fine_phase && prog >= fine_start_counts) {
-      fine_phase = true;
-
-      set_joint_movement(&pod, dir_xy, ((float)dir_sign) * omega_fine);
-
-      printf("[ROT] FINE t=%lu prog=%lu fine_start=%lu rate=%.2f\r\n",
-             (unsigned long)(t - t_start),
-             (unsigned long)prog,
-             (unsigned long)fine_start_counts,
-             (double)ROT_FINE_RATE_DEG_S);
-    }
-
     /*
     // Minimum der drei (konservativstes Rad)
     uint32_t prog_min = u1;
@@ -430,11 +402,11 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 */
 
 
-    // ===== Look-Ahead/Toleranz =====
+    // ===== Look-Ahead/Toleranz wie Python =====
     // physikalisch erwartete Zunahme bis zum nächsten steuernden Schritt (2*Compare pro Periode berücksichtigen
     // ist hier nicht nötig, da wir in 'ω' denken): step_a = |ω| * dt
     // const float    step_a_rad  = fabsf(omega) * dt_s * 1.2f; // *1.2 "look ahead"
-    const float    step_a_rad  = fabsf(omega_fast) * dt_s * 0.6f; // *1.2 "look ahead"
+    const float    step_a_rad  = fabsf(omega) * dt_s * 0.6f; // *1.2 "look ahead"
     const double   step_a_deg  = (double)step_a_rad * (180.0 / M_PI);
     const uint32_t step_a_cnt  = (uint32_t)llround(step_a_deg * cnt_per_deg_d);
 
@@ -467,7 +439,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
     //}
 
-
     // New ab 10.03 für die Ausgabe pro neu erreichtem Grad
     // static int32_t last_print_deg = 0;
     static int32_t last_print_deg = -1;
@@ -481,7 +452,34 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     }
 
 
+
     usb_tx_service();
+
+
+    // ===== Batterie-Debug nur selten ausgeben =====
+    // Nicht in jedem Loop messen, sondern z. B. nur einmal pro 2-Sekunde.
+    // Grund: MeasureBatteryVoltage() ist blockierend und soll die Regelung nicht stören.
+    if ((t - last_bat_dbg_t) >= 2000u) {
+      last_bat_dbg_t = t;
+
+      // Aktuelle Batteriespannung messen
+      const Millivolt bat_mv = MeasureBatteryVoltageAvg(16);
+      bat_last_mv = bat_mv;
+
+      // Min/Max während dieser Drehung mitführen
+      if (bat_mv < bat_min_mv) bat_min_mv = bat_mv;
+      if (bat_mv > bat_max_mv) bat_max_mv = bat_mv;
+
+      // Aktuellen Fortschritt zusätzlich mit ausgeben,
+      // damit man Batteriespannung und Drehfortschritt zusammen sehen kann
+      const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
+
+      printf("[BAT] t=%lu bat=%lumV prog=%lu (%.2fdeg)\r\n",
+             (unsigned long)(t - t_start),
+             (unsigned long)bat_mv,
+             (unsigned long)prog,
+             deg_prog);
+    }
 
     if ((t - last_dbg_t) >= 500u) {  // alle 500 ms
       last_dbg_t = t;
@@ -495,20 +493,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
        (long)err_cnt,
        (unsigned long)tol_counts);
     }
-
-    if ((t - last_bat_dbg_t) >= 3000u) {   // alle 1 s
-      last_bat_dbg_t = t;
-
-      printf("[BAT] t=%lu raw=%umV filt=%.0fmV scale=%.3f phase=%s prog=%lu/%lu\r\n",
-             (unsigned long)(t - t_start),
-             (unsigned)bat_raw_mv,
-             (double)bat_filt_mv,
-             (double)ce_pod_get_battery_scale(),
-             fine_phase ? "FINE" : "FAST",
-             (unsigned long)prog,
-             (unsigned long)target_counts);
-    }
-
 
     // 10-ms-Takt einhalten – im Wait noch mal TX pumpen #2#
     while (HAL_GetTick() - t < 1) {
@@ -688,7 +672,16 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
          (unsigned long)prog_end, deg_end, (double)deg, deg_err,
          (unsigned long)u1_end, (unsigned long)u2_end, (unsigned long)u3_end);
 
-
+  // Batterie-Zusammenfassung für diese Drehung
+  // start = Spannung vor Beginn
+  // last  = zuletzt gemessener Wert
+  // min   = kleinster Wert während der Drehung
+  // max   = größter Wert während der Drehung
+  printf("[BAT] END start=%lumV last=%lumV min=%lumV max=%lumV\r\n",
+         (unsigned long)bat_start_mv,
+         (unsigned long)bat_last_mv,
+         (unsigned long)bat_min_mv,
+         (unsigned long)bat_max_mv);
 
 
 
@@ -711,4 +704,23 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   *(motor3.in1_ccr) = *(motor3.in2_ccr) = 0;
 
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 

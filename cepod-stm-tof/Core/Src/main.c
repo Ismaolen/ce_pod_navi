@@ -336,7 +336,7 @@ int mood = 1;
     // Encoder-Konfiguration
 //#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
 // #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
-#define CNT_PER_360  5642u   // Encoder-Counts pro 360°
+#define CNT_PER_360  5630u   // Encoder-Counts pro 360°
 
     // #define CNT_PER_360  6226u   // Encoder-Counts pro 360°
 // #define CNT_PER_360  6450   // Encoder-Counts pro 360°
