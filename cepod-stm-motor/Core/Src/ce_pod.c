@@ -353,43 +353,63 @@ void disable_motor(MotorDef *mdef)
 
 void set_motor_pwm(MotorDef *mdef, int16_t pwm)
 {
-    if (!mdef->enabled) return;
+	// Do nothing if motor is disabled
+	if (!mdef->enabled) return;
 
-    if (pwm >  1000) pwm =  1000;
-    if (pwm < -1000) pwm = -1000;
+	// Limit PWM to allowed range
+	if (pwm >  1000) pwm =  1000;
+	if (pwm < -1000) pwm = -1000;
 
-    // kleine Totzone
-    if (pwm != 0 && (pwm > -10 && pwm < 10)) pwm = (pwm > 0) ? 10 : -10;
+	// Small dead zone: avoid very tiny PWM values
+	if (pwm != 0 && (pwm > -10 && pwm < 10)) pwm = (pwm > 0) ? 10 : -10;
 
-    // nur bei Änderung arbeiten
-    if (mdef->cur_pwm == pwm) return;
+	// Nothing to do if PWM is unchanged
+	if (mdef->cur_pwm == pwm) return;
 
-    bool dir_change = ((mdef->cur_pwm < 0) != (pwm < 0));
-    mdef->cur_pwm = pwm;
+	// Real direction change only if:
+	// 0 -> positive = no direction change
+	// 0 -> negative = no direction change
+	// only positive -> negative or negative -> positive = real direction change
+	bool dir_change = (mdef->cur_pwm != 0) &&
+					  (pwm != 0) &&
+					  ((mdef->cur_pwm < 0) != (pwm < 0));
 
-    uint16_t abs_pwm = 1000 - (uint16_t)abs(pwm);
+	if (dir_change) {
+		// Short safe dead time: brake both sides first
+		*(mdef->in1_ccr) = 1000;
+		*(mdef->in2_ccr) = 1000;
+		return;
+	}
 
-    if (dir_change) {
-        // Deadtime: beide aus, neue Richtung im nächsten Loop setzen
-        *(mdef->in1_ccr) = 1000;
-        *(mdef->in2_ccr) = 1000;
-        return;
-    }
+	// Save new PWM value
+	mdef->cur_pwm = pwm;
 
-    if (pwm < 0) {
-        *(mdef->in2_ccr) = 1000;
-        *(mdef->in1_ccr) = abs_pwm;
-    } else if (pwm > 0) {
-        *(mdef->in1_ccr) = 1000;
-        *(mdef->in2_ccr) = abs_pwm;
-    } else {
-        *(mdef->in1_ccr) = 1000;
-        *(mdef->in2_ccr) = 1000;
-    }
+	// Convert PWM to timer compare value
+	uint16_t abs_pwm = 1000 - (uint16_t)abs(pwm);
+
+	if (pwm < 0) {
+		// Drive in negative direction
+		*(mdef->in2_ccr) = 1000;
+		*(mdef->in1_ccr) = abs_pwm;
+	} else if (pwm > 0) {
+		// Drive in positive direction
+		*(mdef->in1_ccr) = 1000;
+		*(mdef->in2_ccr) = abs_pwm;
+	} else {
+		// PWM = 0 -> brake / hold motor
+		*(mdef->in1_ccr) = 1000;
+		*(mdef->in2_ccr) = 1000;
+	}
 }
 
-
-
+void motor_coast(MotorDef *mdef)
+{
+	if (!mdef->enabled) return;
+	mdef->cur_pwm = 0;
+	// DRV8871: IN1=0, IN2=0 => Coast / High-Z
+	*(mdef->in1_ccr) = 0;
+	*(mdef->in2_ccr) = 0;
+}
 
 void set_motor_pwm0(MotorDef *mdef, int16_t pwm)
 {
@@ -836,7 +856,7 @@ PodDef get_pod_def(void) {
 
 	
 	// result.baseline	 = 126; // User Änderung
-	//result.baseline	 = 152.71;
+	result.baseline	 = 152.71f; // 5726
 	// result.baseline	 = 151.71;
 	//result.baseline	 = 151.2;
 	// result.baseline	 = 150.56f; // 5646
@@ -845,7 +865,7 @@ PodDef get_pod_def(void) {
 	// result.baseline	 = 150.54f; // 5645
 	// result.baseline	 = 150.46f; // 5642,25
 	// result.baseline	 = 150.3f; // 5636,25
-	result.baseline	 = 150.22f; // 5633,25
+	// result.baseline	 = 150.22f; // 5633,25
 
 	// result.baseline	 = 150.08f; // 5628
 	//result.baseline	 = 150.03f; // 5626

@@ -140,7 +140,7 @@ int _write(int file, char *ptr, int len) {
 
 int8_t timer_init() {
   printf("__HAL_TIM_SET_COUNTER erfolgreich: %d, %s\n\r", __LINE__, __FUNCTION__);
-  HAL_StatusTypeDef tim_status = HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);   // X4-Decoder läuft jetzt. :contentReference[oaicite:0]{index=0}
+  HAL_StatusTypeDef tim_status = HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
   if (tim_status == HAL_ERROR) {
     printf("HAL_TIM_Encoder_Start HAL_ERROR: %d, %s\n\r", __LINE__, __FUNCTION__);
     while (1) {
@@ -200,7 +200,6 @@ static uint8_t cdc_send_blocking_chunked(const uint8_t *buf, uint16_t len)
     while (CDC_Transmit_FS((uint8_t*)buf, chunk) == USBD_BUSY) {
       // kurz atmen, während USB sendet
       // tim6_delay_ms_local(1);
-      // optional: sensor_min_process();
       //HAL_Delay(1);
     }
 
@@ -336,10 +335,8 @@ int mood = 1;
     // Encoder-Konfiguration
 //#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
 // #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
-#define CNT_PER_360  5630u   // Encoder-Counts pro 360°
+#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
 
-    // #define CNT_PER_360  6226u   // Encoder-Counts pro 360°
-// #define CNT_PER_360  6450   // Encoder-Counts pro 360°
 
     // kommt aus EXTI-ISR
     int DEBUG_timing = 0;
@@ -481,7 +478,7 @@ int mood = 1;
           const uint16_t angle_x100 = (uint16_t)(scan_idx * 100u);
 
           // 1) Poll mit festem Gradstempel
-          (void)sensor_min_poll((double)angle_x100);
+          bool got = sensor_min_poll((double)angle_x100);
 
           // 2) alles fertige sofort rausschieben
           sensor_min_frame_t pkt;
@@ -489,16 +486,22 @@ int mood = 1;
             (void)cdc_send_blocking_chunked((const uint8_t*)&pkt, (uint16_t)sizeof(pkt));
           }
 
-          // nächste Schwelle vorbereiten
-          scan_idx++;
-          next_counts += base_step;
+          if (got) {
+            // nächste Schwelle vorbereiten
+            scan_idx++;
+            next_counts += base_step;
 
-          // Rest gleichmäßig verteilen: 326 mal +1 Count extra über die Umdrehung
-          err_acc += rem_step;
-          if (err_acc >= SCANS_PER_REV) {
-            next_counts += 1;
-            err_acc -= SCANS_PER_REV;
+            // Rest gleichmäßig verteilen: 326 mal +1 Count extra über die Umdrehung
+            err_acc += rem_step;
+            if (err_acc >= SCANS_PER_REV) {
+              next_counts += 1;
+              err_acc -= SCANS_PER_REV;
+            }
           }
+          else {
+            break;
+          }
+
         }
       }
 

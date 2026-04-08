@@ -123,9 +123,9 @@ static void encoder_ab_sim_update(uint32_t now_ms)
   dcnt_acc += (dcnt < 0) ? -dcnt : dcnt;
   ms_acc   += dt_ms;
 
-  // erst alle 200ms neu berechnen (200..500ms ist okay)
+  // erst alle 20ms oder 200ms neu berechnen?##TODO
   if (ms_acc < 200u) {
-    return;  // ganz wichtig: letzte TIM15-Einstellung beibehalten
+    return;
   }
 
   float cps_abs = (float)dcnt_acc * (1000.0f / (float)ms_acc);
@@ -293,7 +293,8 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   // -> damit nicht in jedem Loop gemessen/gedruckt wird
   uint32_t last_bat_dbg_t = t_start;
 
-
+  bool reached = false;
+  uint32_t t_reach_ms = 0;
   for (;;)
   {
     const uint32_t t = HAL_GetTick();
@@ -502,6 +503,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
     // Ziel erreicht? // Für die letzten Counts kein frühes REACH mehr
     if (prog >= target_counts) {
+      t_reach_ms = HAL_GetTick();
       const uint32_t t_reach = HAL_GetTick();
       const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
 
@@ -512,7 +514,8 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
              (unsigned long)tol_counts,
              (double)tol_counts * 360.0 / (double)cnt_per_360_m3);
 
-      sync_pulse_ms(1);
+      // sync_pulse_ms(1);
+      reached = true;
       break;
     }
 
@@ -568,6 +571,20 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     set_motor_pwm(&motor2, 0);
     set_motor_pwm(&motor3, 0);
     tim6_delay_ms(10);
+
+    // WICHTIG: TIM15-Sim auch im Auslauf weiter nachführen
+    encoder_ab_sim_update(HAL_GetTick());
+/*
+    motor1.speed_ctrl = false;
+    motor2.speed_ctrl = false;
+    motor3.speed_ctrl = false;
+
+    motor_coast(&motor1);
+    motor_coast(&motor2);
+    motor_coast(&motor3);
+
+    tim6_delay_ms(150);
+  */
 
     const uint16_t c1 = get_encoder(pod.m1);
     const uint16_t c2 = get_encoder(pod.m2);
@@ -634,6 +651,22 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       // Wir brechen nur aus der Stop-Schleife aus, aber markieren es als Problem.
       break;
     }
+  }
+  if (reached) {
+    const uint32_t t_flush0 = HAL_GetTick();
+
+    // nur kleine Nachlauf-Flush-Zeit für TIM15-Sim,
+    // jetzt aber bei bereits gestopptem Roboter
+    while ((HAL_GetTick() - t_flush0) < 200u) {
+      usb_tx_service();
+      encoder_ab_sim_update(HAL_GetTick());
+      tim6_delay_ms(1);
+    }
+
+    sync_pulse_ms(1);
+    tim15_encoder_sim_stop_clean();
+
+  //  printf("[ROT] SYNC END sent after stop\r\n");
   }
 
   // endgültig still / endgültig aus

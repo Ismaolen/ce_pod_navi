@@ -68,6 +68,10 @@ void disable_motor(MotorDef *mdef);
 */
 void set_motor_pwm(MotorDef *mdef, int16_t pwm);
 
+
+void motor_coast(MotorDef *mdef);
+
+
 /*
 	enables speed control
 	motor must be enabled
