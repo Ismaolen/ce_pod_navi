@@ -30,11 +30,8 @@ const int8_t   dir_sign        = 1;      // +1 oder -1
 // Δ = 1° → neu ≈ 5688 * 360/361 ≈ 5672
 // Δ = 2° → neu ≈ 5688 * 360/362 ≈ 5656
 // Δ = 3° → neu ≈ 5688 * 360/363 ≈ 5641
-// const uint32_t cnt_per_360_m3 = 5670; ///  Bei der kleinen Batterie funktioniert es besser.
-// const uint32_t cnt_per_360_m3 = 5647; ///  Mit der größeren Batterie funktioniert es gut. // Die Abweichung ist sehr minimal bei der Drehung Drehung
 
-
-const uint32_t cnt_per_360_m3 = 5726;
+const uint32_t cnt_per_360_m3 = 5645;
 
 
 

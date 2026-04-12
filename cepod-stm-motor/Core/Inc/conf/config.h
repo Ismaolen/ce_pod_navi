@@ -29,7 +29,9 @@ extern MotorDef motor3;
 extern PodDef pod;
 extern PodCtrlState pod_ctrl;
 
-#define CTRL_PERIOD_MS         20u     // Regler-Aufrufperiode (wie ~50 Hz)
+#define CTRL_PERIOD_MS         20u     // Regler-Aufrufperiode (wie ~ Hz)
+#define TOF_PERIOD_MS         10u     // Tof-Aufrufperiode (wie ~ Hz)
+
 #define STALL_DT_MS            20000u   // 20s ohne Fortschritt -> Abbruch
 #define MIN_STEP_DEG           1.0f    // "Fortschritt" wird ab 1° gezählt
 // #define MIN_TOL_DEG            0.5f    // mind. 0.5° Toleranz beim Ziel // alt
@@ -37,20 +39,6 @@ extern PodCtrlState pod_ctrl;
 #define STOP_CONFIRM_MS        2000u    // nach STOP: bis zu 0.8s prüfen
 #define STOP_WIN_SIZE          7       // 3/5 Messungen müssen "still" sein
 // #define STOP_STILL_THRESH_CNT  2       // "still" = |Δcnt| <= 2 Counts je Probe alt
-#define STOP_STILL_THRESH_CNT  1      // "still" = |Δcnt| <= 2 Counts je Probe neu
-
-#define ROT_FINE_MARGIN_CNT   20u    // ab target-20 Counts in die Feinphase
-#define ROT_FINE_RATE_DEG_S   2.0f   // langsame Endphase
-
-
-
-
-#define VBAT_UPDATE_MS      100u    // Batterie alle 100 ms aktualisieren
-#define VBAT_ALPHA          0.10f   // Glättung für Batteriespannung
-#define VBAT_SCALE_MIN      0.88f   // minimale PWM-Skalierung
-#define VBAT_SCALE_MAX      1.08f   // maximale PWM-Skalierung
-#define VBAT_NOMINAL_MV     18500u   // Spannungswert/Referenzspannung für saubere Regelung muss angepasst werden
-
-
+#define STOP_STILL_THRESH_CNT  1      // "still" = |Δcnt| <= 1 Counts je Probe neu
 
 #endif //CEPOD_STM_MOTOR_CONFIG_H

@@ -35,7 +35,7 @@ extern "C" {
 
 /* Ringpuffer-Größen (klein halten; Verarbeitung erfolgt extern am Host). */
 // #define SENSOR_MIN_FRAME_RING_CAP   2u
-#define SENSOR_MIN_FRAME_RING_CAP   2u
+#define SENSOR_MIN_FRAME_RING_CAP   16u
 
 /* Optionales Logging (0 = aus, 1 = an). */
 #define SENSOR_MIN_ENABLE_LOG       0u

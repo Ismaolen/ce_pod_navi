@@ -142,10 +142,6 @@ PodDef get_pod_def(void);
 void set_joint_movement(PodDef *pdef, float dir_speed[2], float rot_speed);
 
 
-void ce_pod_set_battery_voltage_mv(uint16_t mv); // aktuelle Batteriespannung setzen
-uint16_t ce_pod_get_battery_voltage_mv(void); // aktuelle Batteriespannung lesen
-float ce_pod_get_battery_scale(void); // aktuellen Batterie-Skalierungsfaktor lesen
-
 
 
 /*
@@ -269,29 +265,12 @@ PodCtrlState get_pod_ctrl_state(void);
 /*
 	processes new ctrl inputs if they are available
 */
-//void process_ctrl_state_input(PodCtrlState *pcd, uint8_t rx_end);
 void process_ctrl_state_input(PodCtrlState *pcd, uint8_t* Buf, uint32_t Len); // version for USB CDC VCP
 
 /*
 	process new ctrl packets
 */
-void process_ctrl_packets(PodCtrlState *pcd, PodDef *pdef);
-
-void send_packet(uint8_t packetType, uint8_t *payload, uint8_t payloadSize);
-
-void odometry_step(PodDef *pdef);
-
-typedef struct {
-	float    x;            // aktuelle Position X [mm]
-	float    y;            // aktuelle Position Y [mm]
-	float    th;           // aktueller Winkel θ [rad]
-	uint32_t last_tick_ms; // letzter odometry_step-Zeitstempel
-} Odometry;
-
-
-// Hier die externe Sichtbarkeit
-extern Odometry odo;
-
+// void process_ctrl_packets(PodCtrlState *pcd, PodDef *pdef);
 
 void tim6_delay_ms(uint32_t ms);
 

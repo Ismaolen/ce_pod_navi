@@ -335,7 +335,7 @@ int mood = 1;
     // Encoder-Konfiguration
 //#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
 // #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
-#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
+#define CNT_PER_360  5645u   // Encoder-Counts pro 360°
 
 
     // kommt aus EXTI-ISR
@@ -348,10 +348,10 @@ int mood = 1;
     static uint32_t last_cnt       = 0;
 
 
-#define SCANS_PER_REV 360u
+#define SCANS_PER_REV 361u
 
     static uint32_t next_counts = 0;   // nächste Count-Schwelle, bei der wir ein Frame wollen
-    static uint32_t scan_idx    = 0;   // 0..359 (ein Frame pro Grad)
+    static uint32_t scan_idx    = 0;   // 0..360 (ein Frame pro Grad)
     static uint32_t err_acc     = 0;   // Rest-Verteilung für 15/16 counts Schritte
 
 
@@ -407,12 +407,8 @@ int mood = 1;
           next_counts = base_step;   // statt 0
           scan_idx = 1;              // weil 0° schon gemacht
 
-
-
-
-          printf("[ENC] SYNC START -> MEASURING\r\n");
+          // printf("[ENC] SYNC START -> MEASURING\r\n");
           is_end = false;
-
           start_rang();
 
         } else {
@@ -420,8 +416,35 @@ int mood = 1;
           // ENDE der Messung
           measuring = false;
           double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
-          printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
+          // printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
           is_end = true;
+
+
+
+          /*
+          // Letzte ToF-Frames nach END-SYNC noch kurz abholen
+          //    - damit der letzte 360°-Frame noch ankommt
+          //      weil nach END-SYNC oft noch ein letzter Frame fertig wird
+          //      sonst endet das Log bei 359 statt 360
+          const uint32_t t_flush0 = HAL_GetTick();
+          while ((HAL_GetTick() - t_flush0) < 120u) {
+            // 360° weiter pollen, damit der End-Frame nicht verloren geht
+            (void)sensor_min_poll((double)36000.0);
+            // Alle fertigen Frames sofort noch senden
+            sensor_min_frame_t pkt;
+            while (sensor_min_pop_packet(&pkt)) {
+              (void)cdc_send_blocking_chunked((const uint8_t*)&pkt,
+                                              (uint16_t)sizeof(pkt));
+            }
+          }
+          */
+          // Ring leeren
+          sensor_min_frame_t pkt;
+          while (sensor_min_pop_packet(&pkt)) {
+            (void)cdc_send_blocking_chunked((const uint8_t*)&pkt,
+                                            (uint16_t)sizeof(pkt));
+          }
+
           stop_rang();
         }
       }
@@ -449,21 +472,6 @@ int mood = 1;
       //double deg_abs = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
 
 
-
-      /*
-      // einfache Ausgabe
-      if (DEBUG_timing == 50000) {
-      //  printf("[TOF] deg_abs=%.2f°\r\n", deg_abs);
-        DEBUG_timing = 0;
-
-
-      }
-      */
-
-
-
-
-
       if (measuring && !is_end) {
 
         // Schrittweite in Counts, verteilt auf 360 Schritte:
@@ -474,7 +482,7 @@ int mood = 1;
         // Wenn wir viel zu schnell drehen und mehrere Grad “überspringen”:
         while (scan_idx < SCANS_PER_REV && (uint64_t)acc_counts_abs >= (uint64_t)next_counts) {
 
-          // genau 1 Frame pro Grad: 0..359
+          // genau 1 Frame pro Grad: 0..360
           const uint16_t angle_x100 = (uint16_t)(scan_idx * 100u);
 
           // 1) Poll mit festem Gradstempel

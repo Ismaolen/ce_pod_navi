@@ -7,94 +7,15 @@
 
 #include <tim.h>
 
-/*#include "crc.h"*/
-#include "usbd_cdc_if.h"
-#include "sync_out.h"
+
 #include "conf/config.h"
 
-// ODOM-Statusbits
-#define ODOM_FLAG_SAFE_MODE  0x01  // Bit0: safe_mode aktiv (Motoren gesperrt)
-#define ODOM_FLAG_ARMED      0x02  // Bit1: Regler aktiv (alle Motoren "armed")
 
-// ====== Klein, klar: Binär-Frame (binary frame) ======
-#pragma pack(push, 1)
-typedef struct {
-    uint16_t header;   // 0xAA55
-    uint16_t seq;      // laufende Nummer
-    uint16_t dt_ms;    // Δt seit letztem Frame [ms]
-    int16_t  d1;       // ΔEncoder Rad1 [Ticks]
-    int16_t  d2;       // ΔEncoder Rad2 [Ticks]
-    int16_t  d3;       // ΔEncoder Rad3 [Ticks]
-    uint8_t  flags;    // Statusbits (optional)
-    uint16_t crc16;    // CRC-CCITT (0x1021, init 0xFFFF)
-} OdomFrame;
-#pragma pack(pop)
 
-// ====== Kleiner Ringpuffer (ring buffer) für TX ======
-#define TX_RING_CAP 32
-typedef struct {
-    OdomFrame buf[TX_RING_CAP];
-    volatile uint8_t head; // write idx
-    volatile uint8_t tail; // read idx
-} TxRing;
-
-static TxRing g_tx = {0};
-static uint16_t g_seq = 0;
 
 static uint16_t g_bat_mv = 0;	// letzte Batteriespannung in mV
 static float    g_bat_scale = 1.0f;	// PWM-Korrekturfaktor aus Batteriespannung
 
-/*static inline uint16_t crc16_hw_ccitt(const void *buf, uint32_t len_bytes)
-{
-    uint32_t crc = HAL_CRC_Calculate(&hcrc, (uint32_t*)buf, len_bytes);
-    return (uint16_t)crc;
-}*/
-
-
-
-
-/*
-
-// CRC-CCITT (Kermit/0x1021, init 0xFFFF) [de: Prüfsumme]
-static uint16_t crc16_ccitt(const uint8_t *data, uint16_t len)
-{
-    uint16_t crc = 0xFFFF;
-    for (uint16_t i = 0; i < len; ++i) {
-        crc ^= (uint16_t)data[i] << 8;
-        for (uint8_t b = 0; b < 8; ++b) {
-            if (crc & 0x8000) crc = (crc << 1) ^ 0x1021;
-            else              crc = (crc << 1);
-        }
-    }
-    return crc;
-}
-*/
-
-
-
-void ce_pod_set_battery_voltage_mv(uint16_t mv)
-{
-	if (mv == 0u) return; // ungültige Messung ignorieren
-
-	g_bat_mv = mv;		// aktuelle Batteriespannung speichern
-
-	float s = (float)VBAT_NOMINAL_MV / (float)mv; // Spannung auf Referenz normieren
-
-	if (s < VBAT_SCALE_MIN) s = VBAT_SCALE_MIN; // Skalierung nach unten begrenzen
-	if (s > VBAT_SCALE_MAX) s = VBAT_SCALE_MAX; // Skalierung nach oben begrenzen
-
-	g_bat_scale = s; // neuen Batterie-Faktor übernehmen
-}
-
-uint16_t ce_pod_get_battery_voltage_mv(void)
-{
-	return g_bat_mv;	 // letzte gemessene Batteriespannung
-}
-
-float ce_pod_get_battery_scale(void)
-{
-	return g_bat_scale;		// aktueller PWM-Korrekturfaktor
-}
 
 void timer6_start_free_running(void)
 {
@@ -124,150 +45,8 @@ void tim6_delay_ms(uint32_t ms)
 
 
 
-/*
-// in main-loop zyklisch aufrufen [de: Hintergrund-TX bedienen]
-void usb_tx_service(void)
-{
-    if (g_tx.tail == g_tx.head) return; // leer
-    uint8_t next_tail = (uint8_t)((g_tx.tail + 1) % TX_RING_CAP);
-    // Versuche, EIN Frame zu senden (non-blocking)
-    if (CDC_Transmit_FS((uint8_t*)&g_tx.buf[g_tx.tail], sizeof(OdomFrame)) == USBD_OK) {
-        g_tx.tail = next_tail;
-    }
-}
-*/
 
 
-
-
-
-
-// Frame in Ringpuffer schieben
-/*
-static inline void tx_enqueue(const OdomFrame *f)
-{
-    uint8_t next_head = (uint8_t)((g_tx.head + 1) % TX_RING_CAP);
-    if (next_head == g_tx.tail) {
-        // Puffer voll → ältestes verwerfen (oder: return)
-        g_tx.tail = (uint8_t)((g_tx.tail + 1) % TX_RING_CAP);
-    }
-    g_tx.buf[g_tx.head] = *f;
-    g_tx.head = next_head;
-}
-*/
-/*static inline void tx_enqueue_build(uint16_t dt_ms, int16_t d1, int16_t d2, int16_t d3, uint8_t flags) {
-    uint8_t next_head = (uint8_t)((g_tx.head + 1) % TX_RING_CAP);
-    if (next_head == g_tx.tail) { // voll → ältestes verwerfen
-        g_tx.tail = (uint8_t)((g_tx.tail + 1) % TX_RING_CAP);
-    }
-    OdomFrame *f = &g_tx.buf[g_tx.head];
-    f->header = 0xAA55;
-    f->seq    = g_seq++;
-    f->dt_ms  = dt_ms;
-    f->d1     = d1; f->d2 = d2; f->d3 = d3;
-    f->flags  = flags;
-    f->crc16  = 0;
-    f->crc16  = crc16_hw_ccitt((const uint8_t*)f, (uint16_t)(sizeof(OdomFrame)-2));
-    g_tx.head = next_head;
-}*/
-
-// extern uint16_t get_encoder(MotorDef *m);
-
-// ====== Minimal-Odometrie: nur ΔTicks + Δt senden ======
-typedef struct {
-    uint32_t last_tick_ms;
-    uint16_t last_enc1, last_enc2, last_enc3;
-    uint8_t  primed;
-} OdoLite;
-
-static OdoLite odolite = {0};
-
-
-
-
-void odometry_step_packed(PodDef *pdef, int ticks)
-{
-    // 1) Zeitdifferenz [ms]
-    uint32_t now = HAL_GetTick();
-    uint16_t dt_ms = (uint16_t)(now - odolite.last_tick_ms);
-    odolite.last_tick_ms = now;
-    if (dt_ms == 0) return; // nothing to do
-
-    // 2) Encoderstände
-    uint16_t cur1 = get_encoder(pdef->m1);
-    uint16_t cur2 = get_encoder(pdef->m2);
-    uint16_t cur3 = get_encoder(pdef->m3);
-
-    if (!odolite.primed) {
-        odolite.last_enc1 = cur1;
-        odolite.last_enc2 = cur2;
-        odolite.last_enc3 = cur3;
-        odolite.primed = 1;
-        return; // erst ab nächstem Tick deltas
-    }
-
-    // 3) ΔTicks (Überlauf korrekt durch 16-bit Subtraktion → int16)
-    int16_t d1 = (int16_t)(cur1 - odolite.last_enc1);
-    int16_t d2 = (int16_t)(cur2 - odolite.last_enc2);
-    int16_t d3 = (int16_t)(cur3 - odolite.last_enc3);
-
-	// NEW: SYNC_OUT anstoßen (Scanner = Motor 3 / TIM4)
-	// Nur melden, wenn tatsächlich Ticks angefallen sind
-	/*if (d3 != 0) {
-
-	/*
-	if (ticks % 12189 == 0) {
-		printf("odometry_step_packed senden(1000): \td3=%i\ttick=%i\r\n", d3, ticks);
-}
-	if (ticks % 8326 == 0) {
-			printf("odometry_step_packed senden(600): \td3=%i\ttick=%i\r\n", d3, ticks);
-	}#1#
-
-	}*/
-    odolite.last_enc1 = cur1;
-    odolite.last_enc2 = cur2;
-    odolite.last_enc3 = cur3;
-
-    // 4) Frame bauen
-    OdomFrame f;
-    f.header = 0xAA55;
-    f.seq    = g_seq++;
-    f.dt_ms  = dt_ms;
-    f.d1     = d1;
-    f.d2     = d2;
-    f.d3     = d3;
-    // f.flags  = 0; // optional: Fehlerbits
-
-	// NEU: Statusbits setzen
-
-	uint8_t flags = 0;
-	if (pdef->safe_mode) flags |= ODOM_FLAG_SAFE_MODE;
-	if (pdef->m1 && pdef->m2 && pdef->m3 &&
-		pdef->m1->speed_ctrl && pdef->m2->speed_ctrl && pdef->m3->speed_ctrl) {
-		flags |= ODOM_FLAG_ARMED;
-		}
-	/*tx_enqueue_build(dt_ms, d1, d2, d3, flags);*/
-	/*
-	uint8_t flags = 0;
-	if (pdef->safe_mode) flags |= ODOM_FLAG_SAFE_MODE;
-	if (pdef->m1 && pdef->m2 && pdef->m3 &&
-		pdef->m1->speed_ctrl && pdef->m2->speed_ctrl && pdef->m3->speed_ctrl) {
-		flags |= ODOM_FLAG_ARMED;
-		}
-	f.flags  = flags;
-
-
-
-    // CRC über alles außer crc16 selbst
-    f.crc16  = 0;
-    // f.crc16  = crc16_ccitt((const uint8_t*)&f, (uint16_t)(sizeof(OdomFrame) - 2));
-	f.crc16 = crc16_hw_ccitt((const uint8_t*)&f, sizeof(OdomFrame) - 2);
-
-    // 5) Enqueue; tatsächliches Senden macht usb_tx_service() im main loop
-    tx_enqueue(&f);
-*/
-
-}
 
 /**
  * Setzt die drei Omniwheel-Geschwindigkeiten.
@@ -605,68 +384,6 @@ void speed_ctrl_step(MotorDef *mdef)
     set_motor_pwm(mdef, new_pwm);
 }
 
-
-
-
-
-
-void speed_ctrl_step1(MotorDef *mdef)
-{
-	if (mdef->speed_ctrl == false) return;
-
-	uint16_t cur_enc   = get_encoder(mdef);
-	int32_t  enc_delta = (int16_t)(cur_enc - mdef->last_enc);
-
-	uint32_t cur_time   = HAL_GetTick();
-	uint32_t time_delta = cur_time - mdef->last_time;
-
-	if (time_delta == 0) return;
-
-	if (mdef->cur_speed < mdef->speed_target)
-	{
-		mdef->cur_speed += mdef->speed_ramp;
-		if (mdef->cur_speed > mdef->speed_target) mdef->cur_speed = mdef->speed_target;
-	} 
-	else if (mdef->cur_speed > mdef->speed_target) 
-	{
-		mdef->cur_speed -= mdef->speed_ramp;
-		if (mdef->cur_speed < mdef->speed_target) mdef->cur_speed = mdef->speed_target;			
-	}
-
-
-	int32_t expected_enc_delta = 
-		(int32_t)(mdef->cur_speed) * 
-		(int32_t)(mdef->enc_steps_per_rotation) * 
-		(int32_t)time_delta / 60000;
-
-	// check if we want to go so slow that we need a bigger time delta
-	// early return to avoid updating
-	if ((expected_enc_delta == 0) && (mdef->speed_target != 0)) return; 
-
-	mdef->last_enc  = cur_enc;
-	mdef->last_time = cur_time;
-
-	int32_t speed_ctrl_err = expected_enc_delta - enc_delta;
-
-	float err_delta = (float)(speed_ctrl_err - mdef->last_spd_ctrl_err) / (float)time_delta;
-
-	mdef->last_spd_ctrl_err = speed_ctrl_err;
-
-	mdef->spd_ctrl_err_sum += speed_ctrl_err;
-
-	float pwm_update = 
-		(float)speed_ctrl_err		   * mdef->k_p + 
-		(float)(mdef->spd_ctrl_err_sum) * mdef->k_i +
-		err_delta					   * mdef->k_d;
-
-	int16_t new_pwm = (int16_t)((float)(mdef->cur_pwm) + pwm_update);
-
-	if (new_pwm >  1000) new_pwm = 1000;
-	if (new_pwm < -1000) new_pwm = -1000;
-
-	set_motor_pwm(mdef,new_pwm);
-}
-
 uint16_t get_encoder(MotorDef *mdef)
 {
 
@@ -738,72 +455,6 @@ void process_ctrl_state_input(PodCtrlState *pcd, uint8_t* Buf, uint32_t Len)
 	
 }
 
-void process_ctrl_packets(PodCtrlState *pcd, PodDef *pdef)
-{
-	while (pcd->cur_packet_read_idx != pcd->cur_packet_write_idx) {
-		PodCtrlPacket *packet = &pcd->cur_packets[pcd->cur_packet_read_idx];
-		switch(packet->id){
-			// heartbeat packet
-			case CTRL_PACKET_HEARTBEAT : {
-				//printf("received heartbeat\r\n");
-				pcd->last_heartbeat = HAL_GetTick();
-
-			} break;
-
-			// joint movement
-			case CTRL_PACKET_JOINT_MOVEMENT : {
-				float dir_speed[2];
-				float rot_speed;
-
-				dir_speed[0] = packet->payload.movement.x;
-				dir_speed[1] = packet->payload.movement.y;
-				rot_speed	= packet->payload.movement.rot;
-
-				set_joint_movement(pdef,dir_speed,rot_speed);
-
-				//printf("received joint_movement: %d, %d, %d\r\n",(int)dir_speed[0], (int)dir_speed[1], (int)rot_speed);
-			} break;
-
-			case CTRL_PACKET_PID: {
-				float kp = packet->payload.pid.kp;
-				float ki = packet->payload.pid.ki;
-				float kd = packet->payload.pid.kd;
-
-				// Apply PID parameters to all motors
-				if(pdef->m1) 
-				{
-					pdef->m1->k_p = kp;
-					pdef->m1->k_i = ki;
-					pdef->m1->k_d = kd;
-				}
-				
-				if(pdef->m2) 
-				{
-					pdef->m2->k_p = kp;
-					pdef->m2->k_i = ki;
-					pdef->m2->k_d = kd;
-				}
-				
-				if(pdef->m3) 
-				{
-					pdef->m3->k_p = kp;
-					pdef->m3->k_i = ki;
-					pdef->m3->k_d = kd;
-				}
-			} break;
-
-			case CTRL_PACKET_SPEEDRAMP: {
-				int16_t speed_ramp = packet->payload.ramp.speedramp;
-
-				if(pdef->m1) pdef->m1->speed_ramp = speed_ramp;
-				if(pdef->m2) pdef->m2->speed_ramp = speed_ramp;
-				if(pdef->m3) pdef->m3->speed_ramp = speed_ramp;
-			} break;
-		}
-		pcd->cur_packet_read_idx = (pcd->cur_packet_read_idx + 1) % PACKET_BUFFERS;
-	}
-}
-
 MotorDef get_motor_def(void) {
 	MotorDef result;
 
@@ -854,15 +505,20 @@ PodDef get_pod_def(void) {
 	result.m2	 = NULL;
 	result.m3	 = NULL;
 
-	
+	/////////// User Changes Begin /////////////////////////
+	// === Robotergeometrie anpassen ===
+	// pod.baseline     = 152.71f;  // R in mm (vom Zentrum zu den Rädern + Gehäuse)
+	// Fallback, damit nichts durch 0 geht
+
+	/////////// User Changes END /////////////////////////
 	// result.baseline	 = 126; // User Änderung
-	result.baseline	 = 152.71f; // 5726
+	// result.baseline	 = 152.71f; // 5726
 	// result.baseline	 = 151.71;
 	//result.baseline	 = 151.2;
 	// result.baseline	 = 150.56f; // 5646
 
 	//result.baseline	 = 150.6; // 5647
-	// result.baseline	 = 150.54f; // 5645
+	result.baseline	 = 150.54f; // 5645
 	// result.baseline	 = 150.46f; // 5642,25
 	// result.baseline	 = 150.3f; // 5636,25
 	// result.baseline	 = 150.22f; // 5633,25
@@ -911,28 +567,81 @@ PodCtrlState get_pod_ctrl_state(void) {
 	return result;
 }
 
-static uint32_t prepare_packet(uint8_t *buf, uint8_t packetType, uint8_t *payload, uint8_t payloadSize)
-{
-	buf[0] = 0x55; // Header
-	buf[1] = packetType;
-	buf[2] = payloadSize;
-	buf[3] = buf[0] ^ buf[1] ^ buf[2]; // Checksum
 
-	// Copy payload data (if any)
-	if((payloadSize > 0) && (payload != NULL))
-	{
-		memcpy(&buf[4], payload, payloadSize);
+
+
+
+
+
+
+
+
+
+
+/*
+void process_ctrl_packets(PodCtrlState *pcd, PodDef *pdef)
+{
+	while (pcd->cur_packet_read_idx != pcd->cur_packet_write_idx) {
+		PodCtrlPacket *packet = &pcd->cur_packets[pcd->cur_packet_read_idx];
+		switch(packet->id){
+			// heartbeat packet
+			case CTRL_PACKET_HEARTBEAT : {
+				//printf("received heartbeat\r\n");
+				pcd->last_heartbeat = HAL_GetTick();
+
+			} break;
+
+			// joint movement
+			case CTRL_PACKET_JOINT_MOVEMENT : {
+				float dir_speed[2];
+				float rot_speed;
+
+				dir_speed[0] = packet->payload.movement.x;
+				dir_speed[1] = packet->payload.movement.y;
+				rot_speed	= packet->payload.movement.rot;
+
+				set_joint_movement(pdef,dir_speed,rot_speed);
+
+				//printf("received joint_movement: %d, %d, %d\r\n",(int)dir_speed[0], (int)dir_speed[1], (int)rot_speed);
+			} break;
+
+			case CTRL_PACKET_PID: {
+				float kp = packet->payload.pid.kp;
+				float ki = packet->payload.pid.ki;
+				float kd = packet->payload.pid.kd;
+
+				// Apply PID parameters to all motors
+				if(pdef->m1)
+				{
+					pdef->m1->k_p = kp;
+					pdef->m1->k_i = ki;
+					pdef->m1->k_d = kd;
+				}
+
+				if(pdef->m2)
+				{
+					pdef->m2->k_p = kp;
+					pdef->m2->k_i = ki;
+					pdef->m2->k_d = kd;
+				}
+
+				if(pdef->m3)
+				{
+					pdef->m3->k_p = kp;
+					pdef->m3->k_i = ki;
+					pdef->m3->k_d = kd;
+				}
+			} break;
+
+			case CTRL_PACKET_SPEEDRAMP: {
+				int16_t speed_ramp = packet->payload.ramp.speedramp;
+
+				if(pdef->m1) pdef->m1->speed_ramp = speed_ramp;
+				if(pdef->m2) pdef->m2->speed_ramp = speed_ramp;
+				if(pdef->m3) pdef->m3->speed_ramp = speed_ramp;
+			} break;
+		}
+		pcd->cur_packet_read_idx = (pcd->cur_packet_read_idx + 1) % PACKET_BUFFERS;
 	}
-
-	// Return total packet size
-	return payloadSize + 4; // Size of payload + overhead
 }
-
-void send_packet(uint8_t packetType, uint8_t *payload, uint8_t payloadSize)
-{
-	uint8_t buf[payloadSize + 4]; // Max packet size + header
-	uint32_t packetSize = prepare_packet(buf, packetType, payload, payloadSize);
-
-	// Send the packet
-	// CDC_Transmit_FS(buf, packetSize);
-}
+*/
