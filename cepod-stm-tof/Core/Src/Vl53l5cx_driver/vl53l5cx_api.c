@@ -22,7 +22,7 @@
  * to wait for an answer from VL53L5CX sensor.
  */
 
-static void tim6_delay_ms_local(uint32_t ms)
+static void tim5_delay_ms_local(uint32_t ms)
 {
 	// Falls TIM5 auf 1 MHz läuft (1 tick = 1 us):
 	while (ms--) {
@@ -237,47 +237,47 @@ uint8_t vl53l5cx_is_alive(
 
     if (p_dev == NULL) {
         printf("\r\n\r\n\r\n\r\n[is_alive] ERROR: p_dev == NULL\r\n");
-    	tim6_delay_ms_local(50);
+    	tim5_delay_ms_localtim5_delay_ms_local(50);
         return 255;
     }
 
     if (p_is_alive == NULL) {
         printf("[is_alive] ERROR: p_is_alive == NULL\r\n");
-    	tim6_delay_ms_local(50);
+    	tim5_delay_ms_localtim5_delay_ms_local(50);
         return 255;
     }
 
     *p_is_alive = 0;
 
     printf("\r\n[is_alive] =====================================\r\n");
-	tim6_delay_ms_local(50);
+	tim5_delay_ms_localtim5_delay_ms_local(50);
     printf("[is_alive] Start check\r\n");
-	tim6_delay_ms_local(50);
+	tim5_delay_ms_localtim5_delay_ms_local(50);
     printf("[is_alive] p_dev->platform.address = 0x%02X\r\n", p_dev->platform.address);
-	tim6_delay_ms_local(50);
+	tim5_delay_ms_localtim5_delay_ms_local(50);
 
     // Schritt 1: page select 0x00
     st = VL53L5CX_WrByte(&(p_dev->platform), 0x7FFF, 0x00);
     printf("[is_alive] WrByte(0x7FFF, 0x00) -> status=%u\r\n", st);
-	tim6_delay_ms_local(50);
+	tim5_delay_ms_localtim5_delay_ms_local(50);
     status |= st;
 
     // Schritt 2: device id lesen
     st = VL53L5CX_RdByte(&(p_dev->platform), 0x0000, &device_id);
     printf("[is_alive] RdByte(0x0000) -> status=%u, device_id=0x%02X\r\n", st, device_id);
-	tim6_delay_ms_local(50);
+	tim5_delay_ms_localtim5_delay_ms_local(50);
     status |= st;
 
     // Schritt 3: revision id lesen
     st = VL53L5CX_RdByte(&(p_dev->platform), 0x0001, &revision_id);
     printf("[is_alive] RdByte(0x0001) -> status=%u, revision_id=0x%02X\r\n", st, revision_id);
-	tim6_delay_ms_local(50);
+	tim5_delay_ms_localtim5_delay_ms_local(50);
     status |= st;
 
     // Schritt 4: page select zurück auf 0x02
     st = VL53L5CX_WrByte(&(p_dev->platform), 0x7FFF, 0x02);
     printf("[is_alive] WrByte(0x7FFF, 0x02) -> status=%u\r\n", st);
-	tim6_delay_ms_local(50);
+	tim5_delay_ms_localtim5_delay_ms_local(50);
     status |= st;
 
     // Auswertung
@@ -285,19 +285,19 @@ uint8_t vl53l5cx_is_alive(
         *p_is_alive = 1;
         printf("[is_alive] MATCH: device_id=0x%02X revision_id=0x%02X -> SENSOR ALIVE\r\n",
                device_id, revision_id);
-    	tim6_delay_ms_local(50);
+    	tim5_delay_ms_localtim5_delay_ms_local(50);
     } else {
         *p_is_alive = 0;
         printf("[is_alive] NO MATCH: expected device_id=0xF0 revision_id=0x02\r\n");
         printf("[is_alive] GOT      : device_id=0x%02X revision_id=0x%02X\r\n",
                device_id, revision_id);
-    	tim6_delay_ms_local(50);
+    	tim5_delay_ms_localtim5_delay_ms_local(50);
     }
 
     printf("[is_alive] FINAL status=%u, is_alive=%u\r\n", status, *p_is_alive);
-	tim6_delay_ms_local(50);
+	tim5_delay_ms_localtim5_delay_ms_local(50);
     printf("[is_alive] =====================================\r\n\r\n");
-	tim6_delay_ms_local(50);
+	tim5_delay_ms_localtim5_delay_ms_local(50);
 
     return status;
 }

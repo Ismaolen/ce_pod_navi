@@ -26,7 +26,7 @@
 
 #include "../Inc/Vl53lcx_driver/vl53l5cx_plugin_detection_thresholds.h"
 extern I2C_HandleTypeDef hi2c1;
-static void tim6_delay_ms_local(uint32_t ms)
+static void tim5_delay_ms_local(uint32_t ms)
 {
     // Falls TIM5 auf 1 MHz läuft (1 tick = 1 us):
     while (ms--) {
@@ -36,38 +36,10 @@ static void tim6_delay_ms_local(uint32_t ms)
 }
 
 
-/* ---- Mini-Debug-Helfer (einfügen vor Nutzung, z.B. oben in USER CODE 2) --- */
-static inline void dbg(const char *s)
-{
-    extern USBD_HandleTypeDef hUsbDeviceFS;
-    if (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED) return;
-
-    // kurze Busy-Entzerrung (max ~50ms)
-    for (int i = 0; i < 50; ++i) {
-        if (CDC_Transmit_FS((uint8_t*)s, (uint16_t)strlen(s)) == (uint8_t)USBD_OK) return;
-        tim6_delay_ms_local(1);
-    }
-}
 
 
 extern TIM_HandleTypeDef htim5;
 
-/* +++ DEBUG: Helfer +++*/
-static inline void smi_dbg_raw(const char *s)
-{
-    extern USBD_HandleTypeDef hUsbDeviceFS;
-    if (hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED) {
-        (void)CDC_Transmit_FS((uint8_t*)s, (uint16_t)strlen(s));
-    }
-}
-static void smi_dbgf(const char *fmt, ...)
-{
-    char buf[160];
-    va_list ap; va_start(ap, fmt);
-    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    if (n > 0) smi_dbg_raw(buf);
-}
 
 /* Zeitbasis: TIM5 bei 1 MHz → 1 Tick = 1 µs, 32-bit Counter (~71 min bis Wrap) */
 static inline uint32_t smi_now_us(void)
@@ -300,13 +272,13 @@ Debug Version
 bool sensor_min_tof_init(void)
 {
     printf("Start sensor_min_tof_init\n\n");
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
     if (s_state.state == SENSOR_MIN_STATE_BOOT ||
         s_state.state == SENSOR_MIN_STATE_RUN  ||
         s_state.state == SENSOR_MIN_STATE_ERROR) {
         sensor_min_error_set(SENSOR_MIN_ERR_CONFIG);
         printf("Sensor_min_tof_init Fehlgeschlagen 262\r\n");
-        tim6_delay_ms_local(150);
+        tim5_delay_ms_localtim5_delay_ms_local(150);
         return false;
     }
     if (s_state.state == SENSOR_MIN_STATE_CONFIG) {
@@ -318,7 +290,7 @@ bool sensor_min_tof_init(void)
     // Hard-Reset
     // (void)VL53L5CX_Reset_Sensor(&s_state.cfg.platform);
     //VL53L5CX_WaitMs(&s_state.cfg.platform, 150);
-    //tim6_delay_ms_local(150);
+    //tim5_delay_ms_localtim5_delay_ms_local(150);
     //HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_SET);
     //HAL_Delay(100);
 
@@ -329,16 +301,16 @@ bool sensor_min_tof_init(void)
     printf("[PRE-ALIVE] IsDeviceReady 0x52 -> ret=%d err=0x%08lX\r\n",
            ret, (unsigned long)hi2c1.ErrorCode);
 
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_localtim5_delay_ms_local(25);
     uint8_t alive = 0u;
     uint8_t rc = vl53l5cx_is_alive(&s_state.cfg, &alive);
 
     if ((rc != 0u) || (alive == 0u)) {
         sensor_min_error_set(SENSOR_MIN_ERR_ULD);
         printf("\n\r[INFO] Fehlgeschlagen:\t%i, %s\n\r", __LINE__, __FUNCTION__);
-        tim6_delay_ms_local(150);
+        tim5_delay_ms_localtim5_delay_ms_local(150);
         printf("[INFO] Sensor_min_tof_init Fehlgeschlagen 282\r\n");
-        tim6_delay_ms_local(150);
+        tim5_delay_ms_localtim5_delay_ms_local(150);
 
         return false;
     }
@@ -348,31 +320,31 @@ bool sensor_min_tof_init(void)
     printf("[INFO] Start vl53l5cx_init 282\r\n");
     rc = vl53l5cx_init(&s_state.cfg);
     if (rc != 0u) { printf("vl53l5cx_init Fehlgeschlagen 288\r\n");
-        tim6_delay_ms_local(150);
+        tim5_delay_ms_localtim5_delay_ms_local(150);
         sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
     // 2) Auflösung 8x8 (max. 15 Hz)
     printf("[INFO] Start vl53l5cx_set_resolution\r\n");
     rc = vl53l5cx_set_resolution(&s_state.cfg, VL53L5CX_RESOLUTION_8X8);
 
-    if (rc != 0u) { printf("vl53l5cx_set_resolution Fehlgeschlagen 293\r\n"); tim6_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+    if (rc != 0u) { printf("vl53l5cx_set_resolution Fehlgeschlagen 293\r\n"); tim5_delay_ms_localtim5_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
     //  3) Ranging-Mode = CONTINUOUS (beste Reichweite/Robustheit)
     printf("[INFO] Start vl53l5cx_set_ranging_mode\r\n");
     rc = vl53l5cx_set_ranging_mode(&s_state.cfg, VL53L5CX_RANGING_MODE_AUTONOMOUS);
-    if (rc != 0u) { printf("vl53l5cx_set_ranging_mode Fehlgeschlagen 297\r\n"); tim6_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+    if (rc != 0u) { printf("vl53l5cx_set_ranging_mode Fehlgeschlagen 297\r\n"); tim5_delay_ms_localtim5_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
     // 4) Frequenz 15 Hz (Limit für 8x8)
     printf("[INFO] Start vl53l5cx_set_ranging_frequency_hz\r\n");
     rc = vl53l5cx_set_ranging_frequency_hz(&s_state.cfg, (uint8_t)10);
-    if (rc != 0u) { printf("vl53l5cx_set_ranging_frequency_hz Fehlgeschlagen 301\r\n"); tim6_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+    if (rc != 0u) { printf("vl53l5cx_set_ranging_frequency_hz Fehlgeschlagen 301\r\n"); tim5_delay_ms_localtim5_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
     // 5) Integration Time setzen (muss < Periodendauer sein; bei 5 Hz ist Periode 200 ms)
     //rc = vl53l5cx_set_integration_time_ms(&s_state.cfg, (uint32_t)50);
     //if (rc != 0u) { dbg("vl53l5cx_set_integration_time_ms Fehlgeschlagen 301\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
     printf("[INFO] Start vl53l5cx_set_target_order\r\n");
     rc = vl53l5cx_set_target_order(&s_state.cfg, VL53L5CX_TARGET_ORDER_CLOSEST);
-    if (rc != 0u) { printf("[INFO] vl53l5cx_set_target_order Fehlgeschlagen 309\r\n"); tim6_delay_ms_local(150);
+    if (rc != 0u) { printf("[INFO] vl53l5cx_set_target_order Fehlgeschlagen 309\r\n"); tim5_delay_ms_localtim5_delay_ms_local(150);
         sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false;
     }
 
@@ -380,7 +352,7 @@ bool sensor_min_tof_init(void)
     printf("[INFO] Start vl53l5cx_start_ranging\r\n");
     rc = vl53l5cx_start_ranging(&s_state.cfg);
 
-    if (rc != 0u) { printf("vl53l5cx_start_ranging Fehlgeschlagen 370\r\n"); tim6_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+    if (rc != 0u) { printf("vl53l5cx_start_ranging Fehlgeschlagen 370\r\n"); tim5_delay_ms_localtim5_delay_ms_local(150); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
     s_state.state    = SENSOR_MIN_STATE_CONFIG;  // endgültig RUN nach erstem Poll
     s_state.last_err = SENSOR_MIN_ERR_NONE;
@@ -587,13 +559,23 @@ bool sensor_min_poll(double angle_deg_x100)
     uint8_t  rw    = (res == VL53L5CX_RESOLUTION_8X8) ? 8u  : 4u;
     uint8_t  rh    = rw;
 
+
+
+
+
     /* Frame befüllen */
     sensor_min_frame_t f;
+    (void)memset(&f, 0, sizeof(f));
     f.t_int_us        = smi_now_us();
     f.angle_deg_x100  = angle_deg_x100;
     f.res_w           = rw;
     f.res_h           = rh;
     f.fields_mask     = s_state.fields_mask;
+
+
+
+
+
 
     copy_selected_fields(&f, &s_results, zones, s_state.fields_mask);
 

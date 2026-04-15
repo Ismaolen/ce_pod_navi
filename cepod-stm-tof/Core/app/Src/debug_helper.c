@@ -14,7 +14,7 @@
 
 
 extern I2C_HandleTypeDef hi2c1;
-static void tim6_delay_ms_local(uint32_t ms)
+static void tim5_delay_ms_local(uint32_t ms)
 {
     // Falls TIM5 auf 1 MHz läuft (1 tick = 1 us):
     while (ms--) {
@@ -28,16 +28,16 @@ void i2c_scan_table(void) {
 
     /* Power OFF (reset sequence) */
     HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_RESET);
-    tim6_delay_ms_local(20);
+    tim5_delay_ms_local(20);
 
     HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_SET);
-    tim6_delay_ms_local(100);
+    tim5_delay_ms_local(100);
 
     HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_RESET);
-    tim6_delay_ms_local(20);
+    tim5_delay_ms_local(20);
 
     HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_SET);
-    tim6_delay_ms_local(100);
+    tim5_delay_ms_local(100);
 
 
     HAL_StatusTypeDef ret;
@@ -47,32 +47,32 @@ void i2c_scan_table(void) {
     uint8_t error_cnt = 0;
 
     printf("\r\n==================================================\r\n");
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
     printf("                 I2C SCAN TABLE\r\n");
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
     printf("==================================================\r\n");
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
     printf("     ");
     for (uint8_t i = 0; i < 16; i++) {
         printf("%02X ", i);
-        tim6_delay_ms_local(25);
+        tim5_delay_ms_local(25);
     }
     printf("\r\n");
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
     for (uint8_t row = 0; row < 8; row++) {
         printf("%02X:  ", row << 4);
-        tim6_delay_ms_local(25);
+        tim5_delay_ms_local(25);
 
         for (uint8_t col = 0; col < 16; col++) {
             uint8_t addr = (row << 4) | col;
 
             if (addr == 0) {
                 printf("-- ");
-                tim6_delay_ms_local(25);
+                tim5_delay_ms_local(25);
                 continue;
             }
 
@@ -92,37 +92,37 @@ void i2c_scan_table(void) {
                 printf("-- ");
             }
 
-            tim6_delay_ms_local(25);
+            tim5_delay_ms_local(25);
         }
 
         printf("\r\n");
-        tim6_delay_ms_local(25);
+        tim5_delay_ms_local(25);
     }
 
     printf("--------------------------------------------------\r\n");
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
     printf("Devices found : %u\r\n", found);
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
     printf("Busy count    : %u\r\n", busy_cnt);
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
     printf("Timeout count : %u\r\n", timeout_cnt);
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
     printf("Error count   : %u\r\n", error_cnt);
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
     if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(0x29 << 1), 2, 10) == HAL_OK) {
         printf("VL53L5CX default address 0x29 / 0x52 detected.\r\n");
     } else {
         printf("VL53L5CX default address 0x29 / 0x52 NOT detected.\r\n");
     }
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
     printf("==================================================\r\n\r\n");
-    tim6_delay_ms_local(25);
+    tim5_delay_ms_local(25);
 
 
 }
@@ -145,20 +145,20 @@ void tof_test_20_scans_matrix(void)
 
     /* Bildschirm einmal löschen und Cursor oben links */
     printf("\033[2J\033[H");
-    tim6_delay_ms_local(5);
+    tim5_delay_ms_local(5);
 
     printf("========================================\r\n");
     printf("[TOF-TEST] Start 20-scan matrix test\r\n");
     printf("[TOF-TEST] Initializing...\r\n");
     printf("========================================\r\n");
-    tim6_delay_ms_local(5);
+    tim5_delay_ms_local(5);
 
     if (!start_rang()) {
         printf("\033[H");
         printf("========================================\r\n");
         printf("[TOF-TEST] ERROR: start_rang() failed\r\n");
         printf("========================================\r\n");
-        tim6_delay_ms_local(5);
+        tim5_delay_ms_local(5);
         return;
     }
 
@@ -217,11 +217,11 @@ void tof_test_20_scans_matrix(void)
             printf("[TOF-TEST] tries_without_data=%lu\r\n", (unsigned long)tries_without_data);
             printf("========================================\r\n");
 
-            tim6_delay_ms_local(5);
+            tim5_delay_ms_local(5);
             tries_without_data = 0;
         } else {
             tries_without_data++;
-            tim6_delay_ms_local(5);
+            tim5_delay_ms_local(5);
 
             if (tries_without_data > 1000u) {
                 printf("\033[H");
@@ -229,7 +229,7 @@ void tof_test_20_scans_matrix(void)
                 printf("[TOF-TEST] ERROR: no data received for too long\r\n");
                 printf("[TOF-TEST] tries_without_data=%lu\r\n", (unsigned long)tries_without_data);
                 printf("========================================\r\n");
-                tim6_delay_ms_local(5);
+                tim5_delay_ms_local(5);
                 break;
             }
         }
@@ -241,14 +241,14 @@ void tof_test_20_scans_matrix(void)
         printf("[TOF-TEST] WARNING: stop_rang() failed\r\n");
         printf("[TOF-TEST] Finished, collected %lu scans\r\n", (unsigned long)got);
         printf("========================================\r\n");
-        tim6_delay_ms_local(5);
+        tim5_delay_ms_local(5);
     } else {
         printf("\033[H");
         printf("========================================\r\n");
         printf("[TOF-TEST] Ranging stopped\r\n");
         printf("[TOF-TEST] Finished, collected %lu scans\r\n", (unsigned long)got);
         printf("========================================\r\n");
-        tim6_delay_ms_local(5);
+        tim5_delay_ms_local(5);
     }
     printf("\r\n\r\n\r\n\r\n\r\n\r\n\r\n");
 }

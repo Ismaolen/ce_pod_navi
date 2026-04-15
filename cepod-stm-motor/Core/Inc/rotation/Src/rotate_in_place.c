@@ -136,7 +136,7 @@ static void encoder_ab_sim_update(uint32_t now_ms)
   ms_acc   += dt_ms;
 
   // erst alle 20ms oder 200ms neu berechnen?##TODO
-  if (ms_acc < 200u) {
+  if (ms_acc < 100u) {
     return;
   }
 

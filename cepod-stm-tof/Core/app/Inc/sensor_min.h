@@ -1,5 +1,5 @@
 /* sensor_min.h
- * TIM6 als µs-Zeitbasis; Kommentare auf reinen Polling-Betrieb ohne EXTI/SYNC angepasst
+ * TIM5 als µs-Zeitbasis; Kommentare auf reinen Polling-Betrieb ohne EXTI/SYNC angepasst
  */
 
 //
@@ -15,7 +15,7 @@ extern "C" {
 
 /* -------------------------------------------------------------------------- */
 /*  Minimaler STM32G474 Sensor-Header (ohne DMA, I2C blocking via platform.c) */
-/*  Bezug: vl53l5cx_api.h, platform.c, .ioc (I2C1, TIM6 als 1-MHz-Zeitbasis)  */
+/*  Bezug: vl53l5cx_api.h, platform.c, .ioc (I2C1, TIM5 als 1-MHz-Zeitbasis)  */
 /* -------------------------------------------------------------------------- */
 
 #include <stdint.h>
@@ -141,10 +141,9 @@ sensor_min_state_t sensor_min_state(void);
 
   /* ===================== 7) Kontext  ============== */
   /*
-  - * - I²C1 als Sensorbus (blocking über platform.c).
-  - * - TIM6 (1 MHz) als µs-Zeitbasis, keine EXTI/INT-Abhängigkeit im Modul.
-  + * - I²C1 als Sensorbus (blocking über platform.c).
-  + * - TIM5 (1 MHz, 32-bit) als µs-Zeitbasis, keine EXTI/INT-Abhängigkeit im Modul.
+  * - I²C1 als Sensorbus (blocking über platform.c).
+  * - TIM5  (1 MHz, 32-bit) als µs-Zeitbasis, keine EXTI/INT-Abhängigkeit im Modul.
+  * - Keine EXTI/INT-Abhängigkeit im Sensor-Modul selbst.
    */
 
 

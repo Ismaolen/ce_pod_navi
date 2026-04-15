@@ -69,7 +69,7 @@ extern I2C_HandleTypeDef hi2c1;
 #define VL53_I2C_TIMEOUT_MS   (5000U)
 
 
-static void tim6_delay_ms_local(uint32_t ms) {
+static void tim5_delay_ms_local(uint32_t ms) {
     // Falls TIM5 auf 1 MHz läuft (1 tick = 1 us):
     while (ms--) {
         uint32_t start = TIM5->CNT;
@@ -193,6 +193,6 @@ uint8_t VL53L5CX_WaitMs(
     VL53L5CX_Platform *p_platform,
     uint32_t TimeMs) {
     // HAL_Delay(TimeMs);
-    tim6_delay_ms_local(TimeMs);
+    tim5_delay_ms_local(TimeMs);
     return 0;
 }

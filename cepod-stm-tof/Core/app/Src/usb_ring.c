@@ -1,6 +1,7 @@
+#include "../Inc/usb_ring.h"
 
 #include <string.h>
-
+extern TIM_HandleTypeDef htim5;
 /* =========================
  * TX ring state
  * ========================= */
@@ -60,7 +61,6 @@ static inline void ring_rollback_bytes(const uint8_t *buf, uint16_t len)
         tx_ring[tx_tail] = buf[len];
     }
 }
-
 
 static bool usb_ring_write_block(const uint8_t *buf, uint16_t len)
 {
@@ -124,11 +124,9 @@ bool usb_send_bytes(const void *buf, uint16_t len)
     return true;
 }
 
-
-
-
-
-
+/* =========================
+ * packet send
+ * ========================= */
 bool usb_send_packet(uint8_t type, uint8_t flags, const void *payload, uint16_t len)
 {
     UsbPktHdr hdr;
@@ -151,8 +149,6 @@ bool usb_send_packet(uint8_t type, uint8_t flags, const void *payload, uint16_t 
     hdr.flags = flags;
     hdr.len   = len;
     hdr.seq   = usb_proto_next_seq();
-    // hdr.crc32 = 0u; // mit crc
-    // hdr.crc32 = crc32_compute_hdr_payload(&hdr, payload); // mit crc
 
     if (!usb_ring_write_block((const uint8_t *)&hdr, (uint16_t)sizeof(hdr))) {
         return false;
@@ -222,13 +218,14 @@ int _write(int file, char *ptr, int len)
     }
 
     const uint8_t *p = (const uint8_t *)ptr;
-    uint32_t start = HAL_GetTick();
+    const uint32_t timeout_us = USB_WRITE_TIMEOUT_MS * 1000u;
+    const uint32_t start = __HAL_TIM_GET_COUNTER(&htim5);
     int remaining = len;
 
     while (remaining > 0) {
         while (ring_free() == 0u) {
             usb_tx_service();
-            if ((HAL_GetTick() - start) >= USB_WRITE_TIMEOUT_MS) {
+            if ((uint32_t)(__HAL_TIM_GET_COUNTER(&htim5) - start) >= timeout_us) {
                 return (len - remaining);
             }
         }
@@ -245,106 +242,19 @@ int _write(int file, char *ptr, int len)
     return len;
 }
 
+
 /* =========================
  * delay helper
  * ========================= */
 void usb_friendly_delay(uint32_t ms)
 {
-    uint32_t t0 = HAL_GetTick();
+     const uint32_t wait_us = ms * 1000u;
+     const uint32_t t0 = __HAL_TIM_GET_COUNTER(&htim5);
 
-    while ((HAL_GetTick() - t0) < ms) {
-        usb_tx_service();
-        __NOP();
-        __NOP();
-        __NOP();
-    }
+     while ((uint32_t)(__HAL_TIM_GET_COUNTER(&htim5) - t0) < wait_us) {
+         usb_tx_service();
+         __NOP();
+         __NOP();
+         __NOP();
+     }
 }
-
-
-
-
-
-
-
-
-
-
-// mit crc
-
-/*
-static uint32_t crc32_update(uint32_t crc, const void *data, uint32_t len)
-{
-    const uint8_t *p = (const uint8_t *)data;
-
-    while (len-- > 0u) {
-        crc ^= (uint32_t)(*p++);
-        for (uint32_t i = 0; i < 8u; i++) {
-            if (crc & 1u) {
-                crc = (crc >> 1u) ^ 0xEDB88320u;
-            } else {
-                crc = (crc >> 1u);
-            }
-        }
-    }
-
-    return crc;
-}
-
-static uint32_t crc32_compute_hdr_payload(const UsbPktHdr *hdr, const void *payload)
-{
-    uint32_t crc = 0xFFFFFFFFu;
-
-    crc = crc32_update(crc, hdr, (uint32_t)offsetof(UsbPktHdr, crc32));
-
-    if ((payload != NULL) && (hdr->len > 0u)) {
-        crc = crc32_update(crc, payload, hdr->len);
-    }
-
-    return ~crc;
-}
-*/
-
-/* =========================
- * packet send
- * ========================= */
-/*
-bool usb_send_packet_no_crc(uint8_t type, uint8_t flags, const void *payload, uint16_t len)
-{
-    UsbPktHdr hdr;
-    const uint16_t total = (uint16_t)(sizeof(UsbPktHdr) + len);
-
-    if ((payload == NULL) && (len > 0u)) {
-        return false;
-    }
-
-    if (ring_free() < total) {
-        usb_tx_service();
-    }
-
-    if (ring_free() < total) {
-        return false;
-    }
-
-    hdr.magic = USB_PROTO_MAGIC;
-    hdr.type  = type;
-    hdr.flags = flags;
-    hdr.len   = len;
-    hdr.seq   = usb_proto_next_seq();
-    hdr.crc32 = 0u;
-
-    if (!usb_ring_write_block((const uint8_t *)&hdr, (uint16_t)sizeof(hdr))) {
-        return false;
-    }
-
-    if ((len > 0u) && !usb_ring_write_block((const uint8_t *)payload, len)) {
-        // rollback header if payload write unexpectedly fails
-        ring_rollback_bytes((const uint8_t *)&hdr, (uint16_t)sizeof(hdr));
-        return false;
-    }
-
-    usb_tx_service();
-    return true;
-}
-*/
-
-
