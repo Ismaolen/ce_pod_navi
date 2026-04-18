@@ -283,37 +283,51 @@ int main(void)
   else {
     printf("[MAIN] tof_usb_preinit ok\r\n");
     usb_friendly_delay(50);
-    tof_test_20_scans_matrix();
+    // tof_test_20_scans_matrix();
   }
 
 
 
 int mood = 1;
   if (mood == 1) {
-    // Encoder-Konfiguration
+    // Encoder-Konfiguration:
+    // Wie viele Encoder-Counts entsprechen einer vollen 360°-Drehung.
 //#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
 // #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
 #define CNT_PER_360  5645u   // Encoder-Counts pro 360°
 
 
     // kommt aus EXTI-ISR
+    // Wird nur für Debug verwendet
     int DEBUG_timing = 0;
-    // Aufsummierte |Δcnt| seit Start
+
+    // Aufsummierte absolute Encoder-Counts seit Messstart.
+    // Diese Größe nutzen wir für die 0..360°-Schwellen.
     static int64_t  acc_counts_abs = 0;
-    // Referenz-Count beim Start
+
+    // Encoder-Stand genau beim Start der Messung
     static uint32_t cnt_zero       = 0;
-    // letzter gelesener Counter
+
+    // Letzter gelesener Encoderwert, um Δcnt zu berechnen
     static uint32_t last_cnt       = 0;
 
+    // nach dem separaten 0°-Frame noch genau 360 weitere Frames pro deg:
+    // 1°, 2°, 3°, ..., 360°
+#define SCANS_PER_REV 360u
 
-#define SCANS_PER_REV 361u
+    // Nächste Count-Schwelle, ab der der nächste Grad ausgelöst werden soll bzw. bei der wir ein Frame wollen
+    static uint32_t next_counts = 0;
 
-    static uint32_t next_counts = 0;   // nächste Count-Schwelle, bei der wir ein Frame wollen
-    static uint32_t scan_idx    = 0;   // 0..360 (ein Frame pro Grad)
-    static uint32_t err_acc     = 0;   // Rest-Verteilung für 15/16 counts Schritte
+    // Laufender Gradindex für die regulären Schritte nach dem 0°-Frame.
+    // scan_idx = 0 bedeutet: der nächste reguläre Frame soll 1° werden.
+    static uint32_t scan_idx    = 0;
 
+    // Fehler-/Restakkumulator für die gleichmäßige Verteilung der Rest-Counts.
+    // Damit verteilen wir z. B. 15/16-Count-Schritte sauber über die ganze Umdrehung.
+    static uint32_t err_acc     = 0;
 
-    static int64_t acc_counts = 0;   // signed
+    // Signierte Count-Summe, falls Richtung später wichtig ist
+    static int64_t acc_counts = 0;
 
 
 
@@ -330,6 +344,7 @@ int mood = 1;
     bool is_end = false;
 
     while (1) {
+      // USB-Ring regelmäßig leeren, damit fertige Pakete herausgeschoben werden
       usb_tx_service();
       DEBUG_timing++;
 
@@ -338,40 +353,70 @@ int mood = 1;
       // --- SYNC-Interrupt auswerten: Start/Ende der Messung ---
       if (sync_start_flag) {
 
-        sync_start_flag = 0;  // Flag zurücksetzen
+        sync_start_flag = 0;  // Flag sofort zurücksetzen
         DEBUG_timing = 0;
 
         if (!measuring) {
+          // =========================
           // START einer neuen Messung
+          // =========================
           measuring     = true;
           cnt_zero       = now_cnt;
           last_cnt       = now_cnt;
           acc_counts_abs = 0;
 
+
+          // Ganze Count-Schritte pro Grad:
+          // Beispiel 5645 / 360 = 15
+          // => mindestens 15 Counts pro Gradschritt
+          const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;
+
+
+          // Rest-Counts, die nach der ganzzahligen Division übrig bleiben:
+          // Beispiel 5645 % 360 = 245
+          // => 245 zusätzliche Counts müssen über die 360 Schritte verteilt werden
+          const uint32_t rem_step  = CNT_PER_360 % SCANS_PER_REV;
+
+          // Neuer Durchlauf beginnt bei regulärem Schrittindex 0.
+          // Der nächste reguläre Schritt ist der erste Grad nach dem separaten 0°-Frame.
           scan_idx    = 0;
 
-          err_acc     = 0;
+          // Wichtig: NICHT 0 setzen.
+          // 0° wurde schon separat geschickt.
+          // Der erste reguläre Frame (also 1°) soll erst kommen,
+          // wenn die erste echte Count-Schwelle erreicht ist.
+          next_counts = base_step;
+
+          // Damit startet die Restverteilung sofort korrekt ab dem ersten Schritt.
+          // So werden die zusätzlichen Counts gleichmäßig über alle 360 Schritte verteilt.
+          err_acc     = rem_step;
 
 
 
-          // 0° sofort auslösen (optional)
-          (void)sensor_min_poll((double)0);
-          tof_usb_send_pending_packets();
-
-          // nächste Schwelle = erstes Grad
-          const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;
-          next_counts = base_step;   // statt 0
-          scan_idx = 1;              // weil 0° schon gemacht
 
           // printf("[ENC] SYNC START -> MEASURING\r\n");
           is_end = false;
+
+          // Sensor-Messung starten
           start_rang();
 
+          // 0° sofort separat senden. (optional)
+          // Dieser Frame gehört bewusst zum Startzeitpunkt.
+          (void)sensor_min_poll((double)0);
+          tof_usb_send_pending_packets();
+
+
         } else {
+
+          // =======================
+          // ENDE der aktuellen Messung
+          // =======================
           DEBUG_timing = 0;
-          // ENDE der Messung
           measuring = false;
+
+          // Endwinkel nur für Diagnose
           double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+          (void)final_deg;
           // printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
           is_end = true;
 
@@ -391,60 +436,74 @@ int mood = 1;
           }
           */
           // Ring leeren
+
+          // Noch fertig gepufferte ToF-Pakete leeren
           tof_usb_send_pending_packets();
 
+          // Sensor-Messung stoppen
           stop_rang();
         }
       }
 
-      // Δ (wrap-sicher, TIM2 = 32-bit)
-      // int32_t dcnt = (int16_t)(now_cnt - last_cnt);
+      // Δcnt wrap-sicher berechnen (TIM2 ist 32-bit)
       int32_t dcnt = (int32_t)(now_cnt - last_cnt);
       last_cnt = now_cnt;
+
+
+
+      // Signierte Summe getrennt weiterführen
       if (measuring) {
-        acc_counts += (int64_t)dcnt;   // KEIN abs!
-      }
-      // erstes gültiges Δ überspringen
-      if (first) {
-        first = false;
-        // goto TOF_POLL_SEND; // erstes Δ überspringen, aber ToF trotzdem pollen/senden
-        // continue;
+        acc_counts += (int64_t)dcnt;
       }
 
+
+      // Erstes Δ nach Start ggf. ignorieren
+      if (first) {
+        first = false;
+      }
+
+      // Für die Gradschwellen arbeiten wir mit dem Betrag der Counts
       if (measuring) {
         if (dcnt < 0) dcnt = -dcnt;
         acc_counts_abs += (int64_t)dcnt;
       }
 
-      // aktueller Winkelbetrag seit Start (ohne Richtung)
-      //double deg_abs = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
-
-
       if (measuring && !is_end) {
 
-        // Schrittweite in Counts, verteilt auf 360 Schritte:
+        // Schrittweite neu lokal berechnen:
+        // base_step = Grundschritt pro Grad
+        // rem_step  = Rest-Counts, die über die Umdrehung verteilt werden
         const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;  // bei 5726 -> 15
         const uint32_t rem_step  = CNT_PER_360 % SCANS_PER_REV;  // bei 5726 -> 326
 
 
-        // Wenn wir viel zu schnell drehen und mehrere Grad “überspringen”:
+        // Falls der Encoder schon mehrere Schwellen überschritten hat,
+        // mehrere Grad nacheinander nachholen.
         while (scan_idx < SCANS_PER_REV && (uint64_t)acc_counts_abs >= (uint64_t)next_counts) {
 
-          // genau 1 Frame pro Grad: 0..360
+          // Interner Index 0..359
+          // Unten wird +1 addiert, daher wird daraus 1..360
           const uint16_t angle_x100 = (uint16_t)(scan_idx * 100u);
 
-          // 1) Poll mit festem Gradstempel
-          bool got = sensor_min_poll((double)angle_x100);
+          // Fester Gradstempel:
+          // scan_idx=0 -> 1°
+          // scan_idx=1 -> 2°
+          // ...
+          // scan_idx=359 -> 360°
+          bool got = sensor_min_poll((double)angle_x100 + 1);
 
-          // 2) alles fertige sofort herausschieben
+          // Fertige Pakete sofort weiterschieben
           tof_usb_send_pending_packets();
 
           if (got) {
-            // nächste Schwelle vorbereiten
+            // Ein Grad erfolgreich verarbeitet -> zum nächsten regulären Grad
             scan_idx++;
+            // Grundschritt hinzufügen
             next_counts += base_step;
 
-            // Rest gleichmäßig verteilen: 326 mal +1 Count extra über die Umdrehung
+            // Rest gleichmäßig verteilen:
+            // Immer wenn genug Rest "angesammelt" ist,
+            // bekommt diese Schwelle +1 zusätzlichen Count.
             err_acc += rem_step;
             if (err_acc >= SCANS_PER_REV) {
               next_counts += 1;
@@ -452,6 +511,7 @@ int mood = 1;
             }
           }
           else {
+            // Sensor noch nicht ready -> hier abbrechen und später erneut versuchen
             break;
           }
 

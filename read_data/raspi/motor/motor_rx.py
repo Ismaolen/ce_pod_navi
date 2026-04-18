@@ -316,7 +316,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--baud", type=int, default=115200, help="Baudrate (CDC ignoriert das oft, aber pyserial braucht einen Wert)")
     ap.add_argument("--out", type=Path, default=None, help="Ausgabedatei .bin für den Rohdatenstrom")
     ap.add_argument("--chunk", type=int, default=4096, help="Leseblockgröße")
-    ap.add_argument("--quiet", action="store_true", help="Nur Fehler ausgeben")
+    ap.add_argument("-q", "--quiet", action="store_true", help="Keine Paket-Ausgabe; nur Start/Ende/Fehler im Terminal, .bin wird normal weiter geschrieben")
     ap.add_argument("--flush-every", type=int, default=65536, help="Datei nach so vielen Rohbytes flushen")
     return ap.parse_args()
 

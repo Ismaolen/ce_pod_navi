@@ -7,6 +7,7 @@ read_data/raspi/data/
 read_data/raspi/synctr.sh
 read_data/raspi/to_txt.sh
 read_data/build_map/
+scripts/
 **/tmp
 *.cyclo
 *.o
