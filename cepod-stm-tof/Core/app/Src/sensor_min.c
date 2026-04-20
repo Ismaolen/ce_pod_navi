@@ -36,38 +36,7 @@ static void tim6_delay_ms_local(uint32_t ms)
 }
 
 
-/* ---- Mini-Debug-Helfer (einfügen vor Nutzung, z.B. oben in USER CODE 2) --- */
-static inline void dbg(const char *s)
-{
-    extern USBD_HandleTypeDef hUsbDeviceFS;
-    if (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED) return;
-
-    // kurze Busy-Entzerrung (max ~50ms)
-    for (int i = 0; i < 50; ++i) {
-        if (CDC_Transmit_FS((uint8_t*)s, (uint16_t)strlen(s)) == (uint8_t)USBD_OK) return;
-        tim6_delay_ms_local(1);
-    }
-}
-
-
 extern TIM_HandleTypeDef htim5;
-
-/* +++ DEBUG: Helfer +++*/
-static inline void smi_dbg_raw(const char *s)
-{
-    extern USBD_HandleTypeDef hUsbDeviceFS;
-    if (hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED) {
-        (void)CDC_Transmit_FS((uint8_t*)s, (uint16_t)strlen(s));
-    }
-}
-static void smi_dbgf(const char *fmt, ...)
-{
-    char buf[160];
-    va_list ap; va_start(ap, fmt);
-    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    if (n > 0) smi_dbg_raw(buf);
-}
 
 /* Zeitbasis: TIM5 bei 1 MHz → 1 Tick = 1 µs, 32-bit Counter (~71 min bis Wrap) */
 static inline uint32_t smi_now_us(void)

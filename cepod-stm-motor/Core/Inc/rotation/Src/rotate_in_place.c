@@ -17,8 +17,24 @@
 #include "adc.h"
 #include "rotation/Inc/usb_ring.h"
 
+#pragma pack(push, 1);
+typedef struct {
+  uint16_t c1;
+  uint16_t c2;
+  uint16_t c3;
+  uint32_t t0_ms;
+} UsbRotEnc0Payload;
 
+enum {
+  USB_BAT_FLAG_START    = 0x01,
+  USB_BAT_FLAG_PERIODIC = 0x02,
+  USB_BAT_FLAG_END      = 0x03,
 
+  USB_STATUS_FLAG_ENC0  = 0x10,
+
+  USB_ERR_STOP_WARN     = 0x1001,
+  USB_ERR_STOP_ABORT    = 0x1002
+};
 
 
 
@@ -181,6 +197,167 @@ static void encoder_ab_sim_update(uint32_t now_ms)
 
 
 
+static void rot_send_start(const float deg, const float rate_deg_s,
+                           const int8_t dir_sign,
+                            const uint32_t target_counts,
+                            const uint32_t min_tol_counts, const uint32_t min_step_counts)
+ {
+   UsbRotStartPayload rot_start = {
+     .deg_cmd    = deg,
+     .rate_deg_s = rate_deg_s,
+     .dir_sign   = dir_sign,
+     .reserved   = {0, 0, 0},
+     .target_cnt = target_counts,
+     .min_tol_cnt  = min_tol_counts,
+     .min_step_cnt  = min_step_counts
+  };
+   usb_send_packet(USB_PKT_ROT_START, USB_PKT_FLAG_NONE,
+                   &rot_start, sizeof(rot_start));
+ }
+
+static void rot_send_enc0(const uint16_t c10, const uint16_t c20,
+                           const uint16_t c30, const uint32_t t_start)
+ {
+   UsbRotEnc0Payload enc0 = {
+     .c1    = c10,
+     .c2    = c20,
+     .c3    = c30,
+     .t0_ms = t_start
+   };
+   usb_send_packet(USB_PKT_STATUS, USB_STATUS_FLAG_ENC0,
+                   &enc0, sizeof(enc0));
+ }
+
+ static void rot_send_bat_start(const Millivolt bat_start_mv)
+ {
+   UsbBatPayload bat_start = {
+     .start_mv = (uint16_t)bat_start_mv,
+     .last_mv  = (uint16_t)bat_start_mv,
+     .min_mv   = (uint16_t)bat_start_mv,
+     .max_mv   = (uint16_t)bat_start_mv,
+     .scale    = 0.0f
+   };
+   usb_send_packet(USB_PKT_BAT, USB_BAT_FLAG_START,
+                   &bat_start, sizeof(bat_start));
+}
+
+static void rot_send_bat_periodic(const uint32_t t_rel_ms,
+                                  const Millivolt bat_mv,
+                                  const uint32_t prog,
+                                  const double deg_prog)
+{
+  UsbBatPeriodicPayload bat_periodic = {
+    .t_rel_ms = t_rel_ms,
+    .bat_mv   = (uint16_t)bat_mv,
+    .reserved = 0u,
+    .prog     = prog,
+    .deg_prog = (float)deg_prog
+};
+
+  usb_send_packet(USB_PKT_BAT, USB_BAT_FLAG_PERIODIC,
+                  &bat_periodic, sizeof(bat_periodic));
+}
+
+static void rot_send_run(const uint32_t t_rel_ms, const uint32_t prog,
+                          const double  deg_prog, const int32_t err_cnt,
+                          const uint32_t tol_counts)
+{
+   const UsbRotRunPayload rot_run = {
+     .t_rel_ms = t_rel_ms,
+     .prog     = prog,
+     .deg_prog  = (float)deg_prog,
+     .err_cnt  = err_cnt,
+     .tol_cnt  = tol_counts
+   };
+   usb_send_packet(USB_PKT_ROT_RUN, USB_PKT_FLAG_NONE,
+                   &rot_run, sizeof(rot_run));
+}
+
+static void rot_send_reach(const uint32_t t_rel_ms, const uint32_t prog,
+                            const double deg_prog, const uint32_t target_counts,
+                            const uint32_t tol_counts,
+                            const uint32_t cnt_per_360_m3)
+{
+   UsbRotReachPayload rot_reach = {
+     .t_rel_ms   = t_rel_ms,
+     .prog       = prog,
+     .deg_prog   = (float)deg_prog,
+     .target_cnt = target_counts,
+     .tol_cnt    = tol_counts,
+     .tol_deg    = (float)((double)tol_counts * 360.0 / (double)cnt_per_360_m3)
+   };
+   usb_send_packet(USB_PKT_ROT_REACH, USB_PKT_FLAG_NONE,
+                   &rot_reach, sizeof(rot_reach));
+}
+ static void rot_send_stop_dbg(const uint16_t dt_ms, const uint16_t dmed,
+                               const uint16_t a1, const uint16_t a2,
+                               const uint16_t a3)
+{
+   UsbStopDbgPayload stop_dbg = {
+     .dt_ms = dt_ms,
+     .dmed  = dmed,
+     .a1    = a1,
+     .a2    = a2,
+     .a3    = a3
+  };
+   usb_send_packet(USB_PKT_STOP_DBG, USB_PKT_FLAG_NONE,
+                   &stop_dbg, sizeof(stop_dbg));
+}
+
+static void rot_send_error(const uint16_t code,
+                            const uint32_t arg0, const uint32_t arg1)
+{
+   UsbErrorPayload stop_err = {
+     .code = code,
+     .arg0 = arg0,
+     .arg1 = arg1
+   };
+   usb_send_packet(USB_PKT_ERROR, USB_PKT_FLAG_NONE,
+                   &stop_err, sizeof(stop_err));
+}
+
+ static void rot_send_end(const uint32_t prog_end, const double deg_end,
+                          const float deg_cmd, const double deg_err,
+                         const uint32_t u1_end, const uint32_t u2_end,
+                          const uint32_t u3_end)
+{
+   UsbRotEndPayload rot_end = {
+     .prog_end = prog_end,
+     .deg_end  = (float)deg_end,
+     .deg_cmd  = deg_cmd,
+     .deg_err  = (float)deg_err,
+     .u1       = u1_end,
+     .u2       = u2_end,
+     .u3       = u3_end
+   };
+   usb_send_packet(USB_PKT_ROT_END, USB_PKT_FLAG_NONE,
+                   &rot_end, sizeof(rot_end));
+}
+
+static void rot_send_bat_end(const Millivolt bat_start_mv,
+                             const Millivolt bat_last_mv,
+                              const Millivolt bat_min_mv,
+                              const Millivolt bat_max_mv)
+{
+  // Batterie-Zusammenfassung für diese Drehung
+  // start = Spannung vor Beginn
+  // last  = zuletzt gemessener Wert
+  // min   = kleinster Wert während der Drehung
+  // max   = größter Wert während der Drehung
+   UsbBatPayload bat_end = {
+     .start_mv = (uint16_t)bat_start_mv,
+    .last_mv  = (uint16_t)bat_last_mv,
+     .min_mv   = (uint16_t)bat_min_mv,
+     .max_mv   = (uint16_t)bat_max_mv,
+     .scale    = 0.0f
+   };
+   usb_send_packet(USB_PKT_BAT, USB_BAT_FLAG_END,
+                   &bat_end, sizeof(bat_end));
+}
+
+
+
+
 
 
 
@@ -338,19 +515,18 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
         start_sig_send_sucseffully = true;
 
-        printf("[ROT] START deg_cmd=%.2f rate=%.2f dir=%d target_cnt=%lu min_tol=%lu min_step=%lu\r\n",
-       (double)deg, (double)rate_deg_s, (int)dir_sign,
-       (unsigned long)target_counts,
-       (unsigned long)min_tol_counts,
-       (unsigned long)min_step_counts);
+        // "[ROT] START deg_cmd=%.2f rate=%.2f dir=%d target_cnt=%lu min_tol=%lu min_step=%lu\r\n",
+        rot_send_start(deg, rate_deg_s, dir_sign, target_counts, min_tol_counts, min_step_counts);
 
-        printf("[ROT] ENC0 c1=%u c2=%u c3=%u t0=%lu\r\n",
-               (unsigned)c10, (unsigned)c20, (unsigned)c30, (unsigned long)t_start);
+
+
+        // "[ROT] ENC0 c1=%u c2=%u c3=%u t0=%lu\r\n"
+        rot_send_enc0(c10, c20, c30, t_start);
 
         // Batterie-Startwert einmal ausgeben
         // So sieht man in den Tests direkt, mit welcher Spannung die Drehung begonnen hat
-        printf("[BAT] START bat=%lumV\r\n", (unsigned long)bat_start_mv);
-        //tim6_delay_ms(20);
+        //"[BAT] START bat=%lumV\r\n"
+        rot_send_bat_start(bat_start_mv);
       }
       speed_ctrl_step(&motor1);
       speed_ctrl_step(&motor2);
@@ -388,21 +564,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     // Average Fortschritt (robuster als nur ein Rad)
     const uint32_t prog = median3_u32(u1, u2, u3);
 
-    /*
-    // Minimum der drei (konservativstes Rad)
-    uint32_t prog_min = u1;
-    if (u2 < prog_min) prog_min = u2;
-    if (u3 < prog_min) prog_min = u3;
-
-    // Wenn jemand deutlich hinterherhinkt -> konservativer werden
-    // 20 counts ist nur ein Startwert
-    uint32_t prog_use = prog_med;
-    if (prog_min + 20u < prog_med) {
-      prog_use = prog_min;
-    }
-*/
-
-
     // ===== Look-Ahead/Toleranz wie Python =====
     // physikalisch erwartete Zunahme bis zum nächsten steuernden Schritt (2*Compare pro Periode berücksichtigen
     // ist hier nicht nötig, da wir in 'ω' denken): step_a = |ω| * dt
@@ -413,52 +574,12 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
     // const uint32_t tol_counts  = (step_a_cnt > min_tol_counts) ? step_a_cnt : min_tol_counts;
     const uint32_t tol_counts  = 1;
-    // const uint32_t tol_counts  = 2;
-
-
-
-
-
-    //if ((t % 333) == 0) {
-
-
-
-      //printf("[ROT] prog=%lu  target=%lu  tol=%lu  deg=%lu\n",
-       //      (unsigned long)prog,
-       //      (unsigned long)target_counts,
-       //      (unsigned long)tol_counts,
-        //     (int32_t)
-       //      (
-       //        (unsigned long)prog * 360.0 / (unsigned long)cnt_per_360_m3)
-        //       );
-
-      //printf("[MOT] deg=%lu\n",
-      //             (int32_t)
-      //             (
-      //               (unsigned long)prog * 360.0 / (unsigned long)cnt_per_360_m3)
-    //              );
-
-    //}
-
-    // New ab 10.03 für die Ausgabe pro neu erreichtem Grad
-    // static int32_t last_print_deg = 0;
-    static int32_t last_print_deg = -1;
-
-    int32_t deg_now = (int32_t)((prog * 360u + (cnt_per_360_m3/2)) / cnt_per_360_m3);
-
-    //if (deg_now != last_print_deg) {
-    if ((deg_now % 5) == 0 && deg_now != last_print_deg) {
-      last_print_deg = deg_now;
-      printf("[MOT] deg=%ld\r\n", (long)deg_now);
-    }
-
-
 
     usb_tx_service();
 
 
     // ===== Batterie-Debug nur selten ausgeben =====
-    // Nicht in jedem Loop messen, sondern z. B. nur einmal pro 2-Sekunde.
+    // Nicht in jedem Loop messen, sondern z. B. nur einmal pro 4-Sekunde.
     // Grund: MeasureBatteryVoltage() ist blockierend und soll die Regelung nicht stören.
     if ((t - last_bat_dbg_t) >= 2000u) {
       last_bat_dbg_t = t;
@@ -475,12 +596,10 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       // damit man Batteriespannung und Drehfortschritt zusammen sehen kann
       const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
 
-      printf("[BAT] t=%lu bat=%lumV prog=%lu (%.2fdeg)\r\n",
-             (unsigned long)(t - t_start),
-             (unsigned long)bat_mv,
-             (unsigned long)prog,
-             deg_prog);
+      // "[BAT] t=%lu bat=%lumV prog=%lu (%.2fdeg)\r\n"
+      rot_send_bat_periodic((t - t_start), bat_mv, prog, deg_prog);
     }
+
 
     if ((t - last_dbg_t) >= 500u) {  // alle 500 ms
       last_dbg_t = t;
@@ -488,11 +607,8 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
       const int32_t err_cnt = (int32_t)target_counts - (int32_t)prog;
 
-      printf("[ROT] RUN t=%lu prog=%lu (%.2fdeg) err_cnt=%ld tol=%lu\r\n",
-       (unsigned long)(t - t_start),
-       (unsigned long)prog, deg_prog,
-       (long)err_cnt,
-       (unsigned long)tol_counts);
+      // "[ROT] RUN t=%lu prog=%lu (%.2fdeg) err_cnt=%ld tol=%lu\r\n"
+      rot_send_run((t - t_start), prog, deg_prog, err_cnt, tol_counts);
     }
 
     // 10-ms-Takt einhalten – im Wait noch mal TX pumpen #2#
@@ -507,14 +623,10 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       const uint32_t t_reach = HAL_GetTick();
       const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
 
-      printf("[ROT] REACH t=%lu prog=%lu (%.2fdeg) target=%lu tol=%lu (%.2fdeg)\r\n",
-             (unsigned long)(t_reach - t_start),
-             (unsigned long)prog, deg_prog,
-             (unsigned long)target_counts,
-             (unsigned long)tol_counts,
-             (double)tol_counts * 360.0 / (double)cnt_per_360_m3);
 
-      // sync_pulse_ms(1);
+      // "[ROT] REACH t=%lu prog=%lu (%.2fdeg) target=%lu tol=%lu (%.2fdeg)\r\n"
+      rot_send_reach((uint32_t)(t_reach - t_start), prog, deg_prog, target_counts, tol_counts, cnt_per_360_m3);
+
       reached = true;
       break;
     }
@@ -612,10 +724,10 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       uint32_t nowms = HAL_GetTick();
       if ((nowms - last_stop_dbg) >= 200u) {
         last_stop_dbg = nowms;
-        printf("[STOP] dt=%lu dmed=%lu (a1=%lu a2=%lu a3=%lu)\r\n",
-               (unsigned long)(nowms - t0_stop),
-               (unsigned long)dmed,
-               (unsigned long)a1, (unsigned long)a2, (unsigned long)a3);
+        // "[STOP] dt=%lu dmed=%lu (a1=%lu a2=%lu a3=%lu)\r\n",
+        rot_send_stop_dbg((uint16_t)(nowms - t0_stop), (uint16_t)dmed, (uint16_t)a1, (uint16_t)a2, (uint16_t)a3);
+
+
       }
     }
 
@@ -637,17 +749,19 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     const uint32_t dt = HAL_GetTick() - t0_stop;
     if (!warned_timeout && (dt > STOP_CONFIRM_MS)) {
       warned_timeout = true;
-      printf("[STOP] WARN: still not reached after %lu ms (dmed=%lu, thresh=%u). Waiting...\r\n",
-             (unsigned long)dt, (unsigned long)dmed, (unsigned)STOP_STILL_THRESH_CNT);
+    // "[STOP] WARN: still not reached after %lu ms (dmed=%lu, thresh=%u). Waiting...\r\n",
+      rot_send_error(USB_ERR_STOP_WARN, dt, dmed);
+
+
     }
 
     // Hard-Cap gegen Endlos-Hängen (optional, aber sinnvoll):
     // 5 Sekunden nach STOP_CONFIRM_MS -> Abbruch, aber NICHT "erfolgreich".
     if (dt > (STOP_CONFIRM_MS + 5000u)) {
-      printf("[STOP] ERROR: still not reached after %lu ms -> abort stop-check.\r\n",
-             (unsigned long)dt);
 
-      // Hier kannst du optional safe_mode setzen oder sofort returnen (wenn Funktion bool wäre).
+      // "[STOP] ERROR: still not reached after %lu ms -> abort stop-check.\r\n",
+      rot_send_error(USB_ERR_STOP_ABORT, dt, dmed);
+      // optional safe_mode setzen oder sofort returnen.
       // Wir brechen nur aus der Stop-Schleife aus, aber markieren es als Problem.
       break;
     }
@@ -666,7 +780,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     sync_pulse_ms(1);
     tim15_encoder_sim_stop_clean();
 
-  //  printf("[ROT] SYNC END sent after stop\r\n");
   }
 
   // endgültig still / endgültig aus
@@ -701,22 +814,17 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   const double deg_end = (double)prog_end * 360.0 / (double)cnt_per_360_m3;
   const double deg_err = deg_end - (double)deg;
 
-  printf("[ROT] END  prog_end=%lu (%.2fdeg) cmd=%.2fdeg err=%.2fdeg  u1=%lu u2=%lu u3=%lu\r\n",
-         (unsigned long)prog_end, deg_end, (double)deg, deg_err,
-         (unsigned long)u1_end, (unsigned long)u2_end, (unsigned long)u3_end);
+
+  // [ROT] END  prog_end=%lu (%.2fdeg) cmd=%.2fdeg err=%.2fdeg  u1=%lu u2=%lu u3=%lu\r\n"
+  rot_send_end(prog_end, deg_end, deg, deg_err, u1_end, u2_end, u3_end);
 
   // Batterie-Zusammenfassung für diese Drehung
   // start = Spannung vor Beginn
   // last  = zuletzt gemessener Wert
   // min   = kleinster Wert während der Drehung
   // max   = größter Wert während der Drehung
-  printf("[BAT] END start=%lumV last=%lumV min=%lumV max=%lumV\r\n",
-         (unsigned long)bat_start_mv,
-         (unsigned long)bat_last_mv,
-         (unsigned long)bat_min_mv,
-         (unsigned long)bat_max_mv);
-
-
+  // "[BAT] END start=%lumV last=%lumV min=%lumV max=%lumV\r\n"
+  rot_send_bat_end(bat_start_mv, bat_last_mv, bat_min_mv, bat_max_mv);
 
 
   // Neu: 03.03.2026, für mehrere Drehungen

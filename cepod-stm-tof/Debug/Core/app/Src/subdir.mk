@@ -6,15 +6,18 @@
 # Add inputs and outputs from these tool invocations to the build variables 
 C_SRCS += \
 ../Core/app/Src/debug_helper.c \
-../Core/app/Src/sensor_min.c 
+../Core/app/Src/sensor_min.c \
+../Core/app/Src/usb_ring.c 
 
 C_DEPS += \
 ./Core/app/Src/debug_helper.d \
-./Core/app/Src/sensor_min.d 
+./Core/app/Src/sensor_min.d \
+./Core/app/Src/usb_ring.d 
 
 OBJS += \
 ./Core/app/Src/debug_helper.o \
-./Core/app/Src/sensor_min.o 
+./Core/app/Src/sensor_min.o \
+./Core/app/Src/usb_ring.o 
 
 
 # Each subdirectory must supply rules for building sources it contributes
@@ -24,7 +27,7 @@ Core/app/Src/%.o Core/app/Src/%.su Core/app/Src/%.cyclo: ../Core/app/Src/%.c Cor
 clean: clean-Core-2f-app-2f-Src
 
 clean-Core-2f-app-2f-Src:
-	-$(RM) ./Core/app/Src/debug_helper.cyclo ./Core/app/Src/debug_helper.d ./Core/app/Src/debug_helper.o ./Core/app/Src/debug_helper.su ./Core/app/Src/sensor_min.cyclo ./Core/app/Src/sensor_min.d ./Core/app/Src/sensor_min.o ./Core/app/Src/sensor_min.su
+	-$(RM) ./Core/app/Src/debug_helper.cyclo ./Core/app/Src/debug_helper.d ./Core/app/Src/debug_helper.o ./Core/app/Src/debug_helper.su ./Core/app/Src/sensor_min.cyclo ./Core/app/Src/sensor_min.d ./Core/app/Src/sensor_min.o ./Core/app/Src/sensor_min.su ./Core/app/Src/usb_ring.cyclo ./Core/app/Src/usb_ring.d ./Core/app/Src/usb_ring.o ./Core/app/Src/usb_ring.su
 
 .PHONY: clean-Core-2f-app-2f-Src
 

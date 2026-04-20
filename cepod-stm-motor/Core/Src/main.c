@@ -137,11 +137,14 @@ int main(void)
   UserDefInit();
 
 
-  printf("\n\rCRC OK ✅\n\r");
+
+  // "\n\rCRC OK ✅\n\r"
+  UsbBootInfoPayload boot_info = {
+    .code  = USB_BOOT_READY,
+    .value = 0u
+};
+  usb_send_packet(USB_PKT_BOOT_INFO, USB_PKT_FLAG_NONE, &boot_info, sizeof(boot_info));
   usb_tx_service();usb_tx_service();usb_tx_service();
-
-
-
 
 
  // Timer starten
@@ -180,15 +183,19 @@ int main(void)
   BatteryADC_Init();
 
 
-  printf("Start rotation %d \n\r", __LINE__);
-  usb_tx_service();
-  usb_tx_service();
-
   // rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
 
   int8_t loop_20 = 10;
   while (loop_20 != 0) {
-    printf("Rotation-Nummer: %d\n\r", loop_20);
+    // "Rotation-Nummer: %d\n\r"
+    UsbRotMarkerPayload rot_start = {
+      .rotation_num = (uint32_t)loop_20,
+      .marker       = USB_ROT_MARKER_NUMBER
+  };
+    usb_send_packet(USB_PKT_ROT_MARKER, USB_PKT_FLAG_NONE, &rot_start, sizeof(rot_start));
+    usb_tx_service();
+    usb_tx_service();
+
     usb_tx_service();
     usb_tx_service();
     rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
@@ -196,200 +203,27 @@ int main(void)
     tim6_delay_ms(4000);
  }
   // ab hier läuft die normale Hauptschleife (steht jetzt)
-
+  usb_tx_service();
+  usb_tx_service();
+  usb_tx_service();
+  usb_tx_service();
 
 
   while (1) {
-    // printf("180 grad erreicht %d \n\r", __LINE__);
-    // rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
-    /*usb_tx_service();*/
+
   __WFI();
   }
-
-
-
-
-
-
-
-
-
-  /*
-  enable_motor(&motor1);
-  enable_speed_ctrl(&motor1);
-  enable_motor(&motor2);
-  enable_speed_ctrl(&motor2);
-  enable_motor(&motor3);
-  enable_speed_ctrl(&motor3);
-  */
-
-
-
-
-
-
-
-
-
-
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-
-
-  set_motor_speed(&motor1, 0);
-  set_motor_speed(&motor2, 0);
-  set_motor_speed(&motor3, 0);
-
-
-
-  uint32_t t = 0;
-  int tick = 0;
-  uint32_t last_odom_ms = 0;
-  const uint32_t ODOM_PERIOD_MS = 5;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  // while(1) crc_selftest();
   while (1)
   {
 
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-
-    t = HAL_GetTick();
-    /* Standalone-Scan: Heartbeat künstlich „am Leben“ halten */
-    pod_ctrl.last_heartbeat = t;   // Heartbeat künstlich „am Leben“ halten
-
-
-    if (t - pod_ctrl.last_heartbeat > HEARTBEAT_MAXTIME) {
-      pod.safe_mode = true;
-      disable_motor(&motor1);
-      disable_motor(&motor2);
-      disable_motor(&motor3);
-      pod_ctrl.good_heartbeats = 0;
-    } else {
-      pod_ctrl.good_heartbeats += pod_ctrl.good_heartbeats < MAX_GOOD_HEARTBEATS ? 1 : 0;
-      if ((pod.safe_mode == true) && (pod_ctrl.good_heartbeats == MAX_GOOD_HEARTBEATS)){
-        enable_motor(&motor1);
-        enable_speed_ctrl(&motor1);
-
-        enable_motor(&motor2);
-        enable_speed_ctrl(&motor2);
-
-        enable_motor(&motor3);
-        enable_speed_ctrl(&motor3);
-        pod.safe_mode = false;
-      }
-    }
-
-    speed_ctrl_step(&motor1);
-    speed_ctrl_step(&motor2);
-    speed_ctrl_step(&motor3);
-
-
-
-
-    /*//10-ms-Takt einhalten – im Wait noch mal TX pumpen #3#
-    while (HAL_GetTick() - t < 10) {
-      usb_tx_service();      // Puffer leeren, falls USB beschäftigt
-    }*/
-
-
-
-    /// Encoder Simulation
-    // hier existieren Encoder-Delta / cur_speed
-
-    /*
-    {
-      // 1) Encoder-Delta über 1 ms auswerten (Beispiel: aus motor3 oder direkt TIM4->CNT)
-      static int32_t last_cnt_m3 = 0;
-      int32_t cnt = (int32_t)(*pod.m3->encoder);        // z.B. TIM4->CNT laut Zuordnung
-      int32_t dcnt = (int32_t)cnt - last_cnt_m3;
-      last_cnt_m3 = cnt;
-
-      // 2) Kantenrate für Quadratur bestimmen (X4 -> 4 Kanten pro Encoder-Schritt)
-      float cps = (float)dcnt * 1000.0f;                 // counts/s (über 1 ms)
-      float edge_rate = fabsf(cps) * 4.0f;               // Kanten/s für A/B
-
-      // 3) Schweigeschwelle: Ausgänge muten, wenn langsam/stehend
-      if (edge_rate < 1.0f) {
-        TIM15->CCER &= ~TIM_CCER_CC1E;
-        TIM15->BDTR &= ~TIM_BDTR_MOE;
-      } else {
-        // 4) Frequenz einstellen: Center-aligned + Toggle → 2 Toggles pro Periode
-        //    Timer-Grundtakt = 1 MHz (PSC=169 bei 170 MHz) → ARR aus edge_rate
-        uint32_t ARR = (uint32_t)(1000000.0f / (2.0f * edge_rate));
-        if (ARR == 0) ARR = 1;
-
-        TIM15->ARR  = ARR;         // Periodenhälfte
-        TIM15->CCR1 = 0;           // CH1 Toggle bei 0
-        TIM15->CCR2 = (ARR + 1u)/2u; // CH2 um 90° versetzt
-        TIM15->EGR  = TIM_EGR_UG;  // Preload → Active (Update-Event)
-
-        // sicherstellen, dass Ausgänge aktiv sind (Advanced Timer!)
-        TIM15->BDTR |= TIM_BDTR_MOE;
-        TIM15->CCER |= TIM_CCER_CC1E | TIM_CCER_CC2E;
-      }
-    }
-    */
-
-
-
-
-
-
-
-
-
-    /*if(tick % 20000 == 0) {
-      printf("M1: %d, M2: %d, M3: %d\r\n", get_encoder(&motor1), get_encoder(&motor2), get_encoder(&motor3));
-    }*/
-
-
-    /*
-    if(tick % 100 == 0)
-    {
-      //NOTE Use this for periodic logging every second
-      //printf("M1: %d, M2: %d, M3: %d\r\n", get_encoder(&motor1), get_encoder(&motor2), get_encoder(&motor3));
-      //printf("voltage: %lu mV\r\n", MeasureBatteryVoltage());
-      Millivolt batteryVoltage = MeasureBatteryVoltage();
-      send_packet(STATUS_PACKET_BATTERY, (uint8_t*)&batteryVoltage, sizeof(Millivolt));
-    }
-    */
-
-
-
-
-    process_ctrl_packets(&pod_ctrl, &pod);
-
-    /*odometry_step_packed(&pod, tick);*/
-    tick++;
-
   }
   /* USER CODE END 3 */
 }
