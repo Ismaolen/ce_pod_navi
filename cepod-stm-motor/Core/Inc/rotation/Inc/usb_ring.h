@@ -106,7 +106,24 @@ typedef enum {
 
     /** Rotation marker packet, e.g. start or rotation number. */
     USB_PKT_ROT_MARKER  = 0x0C,
+
+    /** Rotation sync-start packet: marks the local STM time at sync pulse start. */
+    USB_PKT_MOTOR_SYNC_START = 0x0D,
+
+
 } usb_pkt_type_t;
+
+
+enum {
+    USB_BAT_FLAG_START    = 0x01,
+    USB_BAT_FLAG_PERIODIC = 0x02,
+    USB_BAT_FLAG_END      = 0x03,
+
+    USB_STATUS_FLAG_ENC0  = 0x10,
+
+    USB_ERR_STOP_WARN     = 0x1001,
+    USB_ERR_STOP_ABORT    = 0x1002
+};
 
 /**
  * @brief Small constant values used as codes inside some packet payloads.
@@ -145,6 +162,7 @@ enum {
      * - #pragma pack(pop) restores the previous packing mode afterwards.
      * - This helps keep the binary packet layout predictable on both sender and receiver.
      */
+
 #pragma pack(push, 1)
 
 /**
@@ -217,8 +235,8 @@ typedef struct {
  * This is sent while the rotation is running so the host can monitor progress.
  */
 typedef struct {
-    /** Time since rotation start in milliseconds. */
-    uint32_t t_rel_ms;
+    /** Time since rotation start in microseconds. */
+    uint32_t t_rel_us;
 
     /** Current encoder progress in counts. */
     uint32_t prog;
@@ -241,7 +259,7 @@ typedef struct {
  */
 typedef struct {
     /** Time since rotation start in milliseconds. */
-    uint32_t t_rel_ms;
+    uint32_t t_rel_us;
 
     /** Encoder progress in counts at the reach event. */
     uint32_t prog;
@@ -332,7 +350,7 @@ typedef struct {
 */
 typedef struct {
 /** Time since rotation start in milliseconds. */
-uint32_t t_rel_ms;
+uint32_t t_rel_us;
 
 /** Current battery voltage in millivolts. */
 uint16_t bat_mv;
@@ -448,6 +466,29 @@ uint32_t value;
         uint32_t marker;
     } UsbRotMarkerPayload;
 
+
+
+/**
+* @brief Payload for rotation sync-start packet.
+*
+* This packet marks the local Motor-STM timer value at the moment the sync
+* pulse is started.
+*
+* Text equivalent:
+* [ROT] SYNC_START t0_us=...
+*/
+typedef struct {
+    /** Local Motor-STM time at sync pulse start in microseconds. */
+    uint32_t t0_us;
+} UsbRotSyncStartPayload;
+
+
+typedef struct  {
+    uint16_t c1;
+    uint16_t c2;
+    uint16_t c3;
+    uint32_t t0_us;
+} UsbRotEnc0Payload;
 /**
  * @brief Restore the previous packing/alignment setting.
  *

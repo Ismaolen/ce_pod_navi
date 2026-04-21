@@ -61,17 +61,12 @@ void SystemClock_Config(void);
 static void UserDefInit(void);
 
 
-/* NEU: Binär-Odometrie + USB-TX-Service (Hintergrund) */
-
-/*
-void odometry_step_packed(PodDef *pdef, int ticks);   // kommt aus ce_pod.c
-void usb_tx_service(void);                  // kommt aus ce_pod.c
-*/
-
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+volatile uint32_t tim6_overflow_count = 0;
+
 static inline void encoder_ab_sim_init(void)
 {
   HAL_TIM_OC_Start(&htim15, TIM_CHANNEL_1);
@@ -85,6 +80,13 @@ static inline void encoder_ab_sim_init(void)
   TIM15->CCR1 = 0u;
   TIM15->CCR2 = (TIM15->ARR + 1u) / 4u;
   TIM15->EGR  = TIM_EGR_UG;
+}
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  if (htim->Instance == TIM6) {
+    tim6_overflow_count++;
+  }
 }
 /* USER CODE END 0 */
 
@@ -129,8 +131,8 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
 
-  HAL_TIM_Base_Start(&htim6);
-
+//  HAL_TIM_Base_Start(&htim6);
+  HAL_TIM_Base_Start_IT(&htim6);
 
   tim6_delay_ms(8000);
 
@@ -185,11 +187,11 @@ int main(void)
 
   // rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
 
-  int8_t loop_20 = 10;
-  while (loop_20 != 0) {
+  uint32_t round_count = 10;
+  for (uint32_t round_no = 1; round_no <= round_count; ++round_no){
     // "Rotation-Nummer: %d\n\r"
     UsbRotMarkerPayload rot_start = {
-      .rotation_num = (uint32_t)loop_20,
+      .rotation_num = round_no,
       .marker       = USB_ROT_MARKER_NUMBER
   };
     usb_send_packet(USB_PKT_ROT_MARKER, USB_PKT_FLAG_NONE, &rot_start, sizeof(rot_start));
@@ -199,7 +201,6 @@ int main(void)
     usb_tx_service();
     usb_tx_service();
     rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
-    loop_20--;
     tim6_delay_ms(4000);
  }
   // ab hier läuft die normale Hauptschleife (steht jetzt)

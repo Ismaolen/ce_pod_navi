@@ -70,6 +70,7 @@ typedef struct {
   /* Header */
   uint32_t t_int_us;           /* Zeitstempel (µs, Herkunft modular)           */
   double angle_deg_x100;     /* Winkel *100, zugeordnet zu diesem Frame      */
+  float  angle_encoder_deg;  /* encoderbasierter Ist-Winkel in Grad */
   uint8_t  res_w;              /* 4 oder 8                                     */
   uint8_t  res_h;              /* 4 oder 8                                     */
   uint32_t fields_mask;        /* aktive Felder (Bitmaske, siehe oben)         */
@@ -118,9 +119,11 @@ void sensor_min_set_output_mask(uint32_t fields_mask);
  *          wird es blocking gelesen, mit angle_deg_x100 annotiert und in den
  *          Frame-Ring gelegt.
  * @param   angle_deg_x100  Aktueller Winkel *100 (extern ermittelt).
+ * @param angle_encoder_deg Encoderbasierter Ist-Winkel in Grad.
  * @return  true, wenn ein neues Frame abgelegt wurde; sonst false.
  */
-bool sensor_min_poll(double angle_deg_x100);
+bool sensor_min_poll(double angle_deg_x100, float angle_encoder_deg);
+
 
 /**
  * @brief   Liefert das älteste fertige Paket aus dem Frame-Ring.

@@ -124,6 +124,12 @@ void tim6_delay_ms(uint32_t ms)
 
 
 
+
+
+
+
+
+
 /*
 // in main-loop zyklisch aufrufen [de: Hintergrund-TX bedienen]
 void usb_tx_service(void)
@@ -856,13 +862,14 @@ PodDef get_pod_def(void) {
 
 	
 	// result.baseline	 = 126; // User Änderung
-	result.baseline	 = 152.71f; // 5726
-	// result.baseline	 = 151.71;
+	// result.baseline	 = 152.71f; // 5726
+	result.baseline	 = 151.71f; // 5689.125
 	//result.baseline	 = 151.2;
 	// result.baseline	 = 150.56f; // 5646
 
 	//result.baseline	 = 150.6; // 5647
 	// result.baseline	 = 150.54f; // 5645
+
 	// result.baseline	 = 150.46f; // 5642,25
 	// result.baseline	 = 150.3f; // 5636,25
 	// result.baseline	 = 150.22f; // 5633,25

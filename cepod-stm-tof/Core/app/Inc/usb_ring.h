@@ -27,6 +27,7 @@ extern "C" {
  */
 typedef enum {
     USB_PKT_TOF_FRAME = 0x01,
+    USB_PKT_TOF_SYNC_START = 0x02,
 } usb_pkt_type_t;
 
 #pragma pack(push, 1)
@@ -53,6 +54,24 @@ typedef struct {
 
     /* uint32_t crc32; */
 } UsbPktHdr;
+
+
+
+
+
+/**
+* @brief Payload for ToF sync-start packet.
+*
+* Text equivalent:
+* [TOF] SYNC_START t0_us=...
+*/
+typedef struct {
+    uint32_t t0_us;
+} UsbTofSyncStartPayload;
+
+
+
+
 #pragma pack(pop)
 
 /* exported by USB device stack */

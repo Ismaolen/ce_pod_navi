@@ -519,7 +519,7 @@ static inline void copy_selected_fields(sensor_min_frame_t *restrict dst,
 
 /* ====================== Öffentliche API: Poll & Pop ======================== */
 
-bool sensor_min_poll(double angle_deg_x100)
+bool sensor_min_poll(double angle_deg_x100, float angle_encoder_deg)
 {
     /* State-Guards: nur in CONFIG/RUN pollen, ERROR/BOOT/INIT liefern false. */
     if (s_state.state == SENSOR_MIN_STATE_ERROR) {
@@ -560,6 +560,7 @@ bool sensor_min_poll(double angle_deg_x100)
     sensor_min_frame_t f;
     f.t_int_us        = smi_now_us();
     f.angle_deg_x100  = angle_deg_x100;
+    f.angle_encoder_deg = angle_encoder_deg;
     f.res_w           = rw;
     f.res_h           = rh;
     f.fields_mask     = s_state.fields_mask;

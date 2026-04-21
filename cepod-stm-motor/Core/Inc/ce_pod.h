@@ -291,8 +291,15 @@ typedef struct {
 
 // Hier die externe Sichtbarkeit
 extern Odometry odo;
-
+extern volatile uint32_t tim6_overflow_count;
 
 void tim6_delay_ms(uint32_t ms);
+
+void tim6_delay_us(uint32_t us);
+
+
+
+
+
 
 #endif

@@ -2,36 +2,60 @@
 # -*- coding: utf-8 -*-
 
 """
-Empfängt STM-motor Binärpakete über USB-CDC (Serial),
-gibt die Pakete lesbar aus und speichert den Rohdatenstrom in eine .bin-Datei.
+Receive binary STM-motor packets over USB CDC (serial),
+show them in a readable form, and save the received data to a .bin file.
 
-Unterstützte Inhalte (Hypothese 1.1):
+This script:
+- reads STM-motor USB packets
+- parses the packet header and payload
+- prints decoded packet content in the terminal
+- stores each packet together with a RasPi timestamp
+
+Supported packet types:
 - BOOT_INFO
 - ROT_MARKER
+- MOTOR_SYNC_START
 - ROT_START
 - ROT_RUN
 - ROT_REACH
 - ROT_END
 - BAT (START / PERIODIC / END)
-- STATUS mit ENC0
+- STOP_DBG
+- MOT_DEG
+- STATUS with ENC0
+- ODOM
+- ERROR
 
-Rohdatenformat:
-    usb_packet_raw[packet_1] usb_packet_raw[packet_2] usb_packet_raw[packet_3] ...
+Saved file format:
+Each received packet is stored as:
 
-Jedes gespeicherte Paket enthält bereits seinen STM-Header (Little Endian):
+    [raspi_timestamp_ns + packet_len] + [full STM packet]
+
+The STM packet itself contains this header, little endian:
+
     uint16_t magic   = 0xA55A
     uint8_t  type
     uint8_t  flags
     uint16_t len
     uint16_t seq
 
+How to run:
+    python3 motor_rx.py --port /dev/ttyACM0
+
+Example:
+    python3 motor_rx.py --port /dev/ttyACM0 --baud 115200
+
+Optional arguments:
+    --out PATH         save output to a custom .bin file
+    --chunk N          serial read block size
+    --flush-every N    flush file after N bytes
+    -q, --quiet        do not print normal packets, only rotation numbers and key start/end events
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
-import os
 import struct
 import sys
 import time
@@ -43,7 +67,7 @@ import serial
 
 
 # ============================================================
-# Protokoll-Konstanten (Hypothese 1.1)
+# Protokoll-Konstanten
 # ============================================================
 
 USB_PROTO_MAGIC = 0xA55A
@@ -53,9 +77,19 @@ USB_PKT_ROT_RUN = 0x02
 USB_PKT_ROT_REACH = 0x03
 USB_PKT_ROT_END = 0x04
 USB_PKT_BAT = 0x05
+USB_PKT_STOP_DBG = 0x06
+USB_PKT_MOT_DEG = 0x07
 USB_PKT_STATUS = 0x08
+USB_PKT_ODOM = 0x09
+USB_PKT_ERROR = 0x0A
 USB_PKT_BOOT_INFO = 0x0B
 USB_PKT_ROT_MARKER = 0x0C
+
+
+# USB_PKT_MOTOR_SYNC_START = 0x0D
+# Payload:
+# UsbRotSyncStartPayload { uint32_t t0_us; }
+USB_PKT_MOTOR_SYNC_START = 0x0D
 
 USB_PKT_TYPE_NAMES = {
     USB_PKT_ROT_START: "ROT_START",
@@ -63,9 +97,14 @@ USB_PKT_TYPE_NAMES = {
     USB_PKT_ROT_REACH: "ROT_REACH",
     USB_PKT_ROT_END: "ROT_END",
     USB_PKT_BAT: "BAT",
+    USB_PKT_STOP_DBG: "STOP_DBG",
+    USB_PKT_MOT_DEG: "MOT_DEG",
     USB_PKT_STATUS: "STATUS",
+    USB_PKT_ODOM: "ODOM",
+    USB_PKT_ERROR: "ERROR",
     USB_PKT_BOOT_INFO: "BOOT_INFO",
     USB_PKT_ROT_MARKER: "ROT_MARKER",
+    USB_PKT_MOTOR_SYNC_START: "MOTOR_SYNC_START",
 }
 
 USB_PKT_FLAG_NONE = 0x00
@@ -81,6 +120,8 @@ USB_BOOT_READY = 0x01
 USB_ROT_MARKER_START = 0x01
 USB_ROT_MARKER_NUMBER = 0x02
 
+USB_ERR_STOP_WARN = 0x1001
+USB_ERR_STOP_ABORT = 0x1002
 
 # ============================================================
 # Structs
@@ -90,21 +131,34 @@ HDR_FULL_STRUCT = struct.Struct("<HBBHH")
 
 ROT_START_V1_STRUCT = struct.Struct("<ffb3xII")
 ROT_START_V2_STRUCT = struct.Struct("<ffb3xIII")
-
 ROT_RUN_STRUCT = struct.Struct("<IIfiI")
 ROT_REACH_STRUCT = struct.Struct("<IIfIIf")
 ROT_END_STRUCT = struct.Struct("<IfffIII")
 
+MOTOR_SYNC_START_STRUCT = struct.Struct("<I")
+
 # Start/End-Batteriezusammenfassung
 BAT_SUMMARY_STRUCT = struct.Struct("<HHHHf")
-# periodische Batterieausgabe passend zu:
-# [BAT] t=... bat=...mV prog=... (...deg)
+
+# Periodische Batterieausgabe:
+# t_rel_us, bat_mv, reserved, prog, deg_prog
 BAT_PERIODIC_STRUCT = struct.Struct("<IHHIf")
 
+STOP_DBG_STRUCT = struct.Struct("<HHHHH")
+MOT_DEG_STRUCT = struct.Struct("<HH")
+ODOM_STRUCT = struct.Struct("<HhhhB")
+ERROR_STRUCT = struct.Struct("<III")
 BOOT_INFO_STRUCT = struct.Struct("<II")
 ROT_MARKER_STRUCT = struct.Struct("<II")
+
+# STATUS ENC0:
+# c1, c2, c3, t0_us
 STATUS_ENC0_STRUCT = struct.Struct("<HHHI")
 
+
+# Q = timestamp_ns vom RasPi (time.time_ns())
+# H = Länge des vollständigen USB-Pakets in Bytes
+CAPTURE_REC_STRUCT = struct.Struct("<QH")
 
 # ============================================================
 # Datenklassen
@@ -139,7 +193,9 @@ class PacketParser:
         self.buffer.extend(data)
 
     def _find_magic(self) -> int:
-        # Little Endian 0xA55A -> 5A A5
+        """
+        Sucht Little-Endian Magic 0xA55A = bytes 5A A5.
+        """
         return self.buffer.find(b"\x5A\xA5")
 
     def try_parse_one(self) -> Optional[Packet]:
@@ -176,6 +232,7 @@ class PacketParser:
             payload_len=payload_len,
             seq=seq,
         )
+
         return Packet(header=hdr, payload=payload, raw=raw_packet)
 
 
@@ -189,7 +246,10 @@ def pkt_type_name(pkt_type: int) -> str:
 
 def fmt_header(pkt: Packet) -> str:
     h = pkt.header
-    return f"[{pkt_type_name(h.pkt_type):10}] seq={h.seq:5d} flags=0x{h.flags:02X} len={h.payload_len:3d}"
+    return (
+        f"[{pkt_type_name(h.pkt_type):17}] "
+        f"seq={h.seq:5d} flags=0x{h.flags:02X} len={h.payload_len:3d}"
+    )
 
 
 def unpack_exact(s: struct.Struct, payload: bytes) -> Tuple:
@@ -203,32 +263,44 @@ def decode_payload(pkt: Packet) -> str:
     p = pkt.payload
 
     try:
+        if h.pkt_type == USB_PKT_MOTOR_SYNC_START:
+            t0_us, = unpack_exact(MOTOR_SYNC_START_STRUCT, p)
+            return f"t0_us={t0_us}"
+
         if h.pkt_type == USB_PKT_ROT_START:
             if len(p) == ROT_START_V2_STRUCT.size:
-                deg_cmd, rate_deg_s, dir_sign, target_cnt, min_tol_cnt, min_step_cnt = unpack_exact(ROT_START_V2_STRUCT, p)
+                deg_cmd, rate_deg_s, dir_sign, target_cnt, min_tol_cnt, min_step_cnt = unpack_exact(
+                    ROT_START_V2_STRUCT,
+                    p,
+                )
                 return (
                     f"deg_cmd={deg_cmd:.2f} rate={rate_deg_s:.2f} dir={dir_sign:+d} "
                     f"target_cnt={target_cnt} min_tol_cnt={min_tol_cnt} min_step_cnt={min_step_cnt}"
                 )
+
             if len(p) == ROT_START_V1_STRUCT.size:
-                deg_cmd, rate_deg_s, dir_sign, target_cnt, tol_cnt = unpack_exact(ROT_START_V1_STRUCT, p)
+                deg_cmd, rate_deg_s, dir_sign, target_cnt, tol_cnt = unpack_exact(
+                    ROT_START_V1_STRUCT,
+                    p,
+                )
                 return (
                     f"deg_cmd={deg_cmd:.2f} rate={rate_deg_s:.2f} dir={dir_sign:+d} "
                     f"target_cnt={target_cnt} tol_cnt={tol_cnt}"
                 )
+
             return f"raw={p.hex()}"
 
         if h.pkt_type == USB_PKT_ROT_RUN:
-            t_rel_ms, prog, deg_prog, err_cnt, tol_cnt = unpack_exact(ROT_RUN_STRUCT, p)
+            t_rel_us, prog, deg_prog, err_cnt, tol_cnt = unpack_exact(ROT_RUN_STRUCT, p)
             return (
-                f"t_rel_ms={t_rel_ms} prog={prog} deg_prog={deg_prog:.2f} "
+                f"t_rel_us={t_rel_us} prog={prog} deg_prog={deg_prog:.2f} "
                 f"err_cnt={err_cnt} tol_cnt={tol_cnt}"
             )
 
         if h.pkt_type == USB_PKT_ROT_REACH:
-            t_rel_ms, prog, deg_prog, target_cnt, tol_cnt, tol_deg = unpack_exact(ROT_REACH_STRUCT, p)
+            t_rel_us, prog, deg_prog, target_cnt, tol_cnt, tol_deg = unpack_exact(ROT_REACH_STRUCT, p)
             return (
-                f"t_rel_ms={t_rel_ms} prog={prog} deg_prog={deg_prog:.2f} "
+                f"t_rel_us={t_rel_us} prog={prog} deg_prog={deg_prog:.2f} "
                 f"target_cnt={target_cnt} tol_cnt={tol_cnt} tol_deg={tol_deg:.2f}"
             )
 
@@ -241,9 +313,9 @@ def decode_payload(pkt: Packet) -> str:
 
         if h.pkt_type == USB_PKT_BAT:
             if h.flags == USB_BAT_FLAG_PERIODIC and len(p) == BAT_PERIODIC_STRUCT.size:
-                t_rel_ms, bat_mv, _reserved, prog, deg_prog = unpack_exact(BAT_PERIODIC_STRUCT, p)
+                t_rel_us, bat_mv, _reserved, prog, deg_prog = unpack_exact(BAT_PERIODIC_STRUCT, p)
                 return (
-                    f"phase=PERIODIC t_rel_ms={t_rel_ms} bat={bat_mv}mV "
+                    f"phase=PERIODIC t_rel_us={t_rel_us} bat={bat_mv}mV "
                     f"prog={prog} deg_prog={deg_prog:.2f}"
                 )
 
@@ -261,11 +333,32 @@ def decode_payload(pkt: Packet) -> str:
 
             return f"raw={p.hex()}"
 
+        if h.pkt_type == USB_PKT_STOP_DBG:
+            dt_ms, dmed, a1, a2, a3 = unpack_exact(STOP_DBG_STRUCT, p)
+            return f"dt_ms={dt_ms} dmed={dmed} a1={a1} a2={a2} a3={a3}"
+
+        if h.pkt_type == USB_PKT_MOT_DEG:
+            deg_now, _reserved = unpack_exact(MOT_DEG_STRUCT, p)
+            return f"deg={deg_now}"
+
         if h.pkt_type == USB_PKT_STATUS:
             if h.flags == USB_STATUS_FLAG_ENC0 and len(p) == STATUS_ENC0_STRUCT.size:
-                c1, c2, c3, t0_ms = unpack_exact(STATUS_ENC0_STRUCT, p)
-                return f"ENC0 c1={c1} c2={c2} c3={c3} t0_ms={t0_ms}"
+                c1, c2, c3, t0_us = unpack_exact(STATUS_ENC0_STRUCT, p)
+                return f"ENC0 c1={c1} c2={c2} c3={c3} t0_us={t0_us}"
+
             return f"status_flags=0x{h.flags:02X} raw={p.hex()}"
+
+        if h.pkt_type == USB_PKT_ODOM:
+            dt_ms, d1, d2, d3, flags = unpack_exact(ODOM_STRUCT, p)
+            return f"dt_ms={dt_ms} d1={d1} d2={d2} d3={d3} flags=0x{flags:02X}"
+
+        if h.pkt_type == USB_PKT_ERROR:
+            code, arg0, arg1 = unpack_exact(ERROR_STRUCT, p)
+            code_name = {
+                USB_ERR_STOP_WARN: "STOP_WARN",
+                USB_ERR_STOP_ABORT: "STOP_ABORT",
+            }.get(code, f"0x{code:08X}")
+            return f"code={code_name} arg0={arg0} arg1={arg1}"
 
         if h.pkt_type == USB_PKT_BOOT_INFO:
             code, value = unpack_exact(BOOT_INFO_STRUCT, p)
@@ -288,17 +381,44 @@ def decode_payload(pkt: Packet) -> str:
         return f"decode_error={exc!s} raw={p.hex()}"
 
 
-def quiet_rotation_marker_text(pkt: Packet) -> Optional[str]:
-    """Nur die Rotationsnummer für -q ausgeben."""
+def quiet_packet_text(pkt: Packet) -> Optional[str]:
+    """
+    Reduzierte Ausgabe für -q.
+
+    Wichtig:
+    MOTOR_SYNC_START wird bewusst angezeigt, weil dieses Paket jetzt
+    den motorseitigen STM-Startanker nahe 0 us markiert.
+    """
     h = pkt.header
-    if h.pkt_type != USB_PKT_ROT_MARKER:
+
+    if h.pkt_type == USB_PKT_ROT_MARKER:
+        try:
+            rotation_num, marker = unpack_exact(ROT_MARKER_STRUCT, pkt.payload)
+        except Exception:
+            return None
+
+        if marker == USB_ROT_MARKER_NUMBER:
+            return f"Rotation-Nummer: {rotation_num}"
+        if marker == USB_ROT_MARKER_START:
+            return f"Rotation-Marker: START rotation_num={rotation_num}"
         return None
-    try:
-        rotation_num, marker = unpack_exact(ROT_MARKER_STRUCT, pkt.payload)
-    except Exception:
-        return None
-    if marker == USB_ROT_MARKER_NUMBER:
-        return f"Rotation-Nummer: {rotation_num}"
+
+    if h.pkt_type == USB_PKT_MOTOR_SYNC_START:
+        try:
+            t0_us, = unpack_exact(MOTOR_SYNC_START_STRUCT, pkt.payload)
+        except Exception:
+            return None
+        return f"[ROT] SYNC_START t0_us={t0_us}"
+
+    if h.pkt_type == USB_PKT_ROT_START:
+        return f"[ROT] START {decode_payload(pkt)}"
+
+    if h.pkt_type == USB_PKT_ROT_END:
+        return f"[ROT] END {decode_payload(pkt)}"
+
+    if h.pkt_type == USB_PKT_ERROR:
+        return f"[ERROR] {decode_payload(pkt)}"
+
     return None
 
 
@@ -308,23 +428,42 @@ def quiet_rotation_marker_text(pkt: Packet) -> Optional[str]:
 
 def default_outfile() -> Path:
     ts = dt.datetime.now().strftime("%Y_%m_%d__%H_%M")
-    return Path(f"/home/ismai/tmp/test/motor/data/motor_{ts}.bin")
+    return Path(f"/home/ismai/tmp/test/motor/motor_{ts}.bin")
 
 
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(
-        description="Empfängt STM-motor Binärpakete für Hypothese 1.1 und speichert nur den STM-Rohdatenstrom in .bin"
+        description=(
+            "Empfängt STM-Motor-Binärpakete und speichert den Rohdatenstrom in .bin. "
+            "Kompatibel mit Motor-Firmware mit MOTOR_SYNC_START und t_rel_us-Zeitfeldern."
+        )
     )
-    ap.add_argument("--port", required=True, help="Serial-Port, z.B. /dev/ttyACM0 oder COM5")
-    ap.add_argument("--baud", type=int, default=115200,
-                    help="Baudrate (CDC ignoriert das oft, pyserial braucht aber einen Wert)")
-    ap.add_argument("--out", type=Path, default=None,
-                    help="Ausgabedatei .bin für den Rohdatenstrom")
-    ap.add_argument("--chunk", type=int, default=4096, help="Leseblockgröße")
-    ap.add_argument("-q", "--quiet", action="store_true",
-                    help="Keine normale Paket-Ausgabe; nur Rotation-Nummer sowie Start/Ende-Infos")
-    ap.add_argument("--flush-every", type=int, default=65536,
-                    help="Datei nach so vielen Rohbytes flushen")
+    ap.add_argument("--port", required=True, help="Serial-Port, z. B. /dev/ttyACM0 oder COM5")
+    ap.add_argument(
+        "--baud",
+        type=int,
+        default=115200,
+        help="Baudrate. USB CDC ignoriert das oft, pyserial braucht aber einen Wert.",
+    )
+    ap.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Ausgabedatei .bin für den Rohdatenstrom",
+    )
+    ap.add_argument("--chunk", type=int, default=8192, help="Leseblockgröße")
+    ap.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        help="Keine normale Paket-Ausgabe; nur Rotation-Nummer sowie Start/Ende-Infos",
+    )
+    ap.add_argument(
+        "--flush-every",
+        type=int,
+        default=65536,
+        help="Datei nach so vielen Rohbytes flushen",
+    )
     return ap.parse_args()
 
 
@@ -382,12 +521,18 @@ def main() -> int:
 
                     pkt_count += 1
 
+                    ts_ns = time.time_ns()
+                    rec = CAPTURE_REC_STRUCT.pack(ts_ns, len(pkt.raw))
+                    fout.write(rec)
                     fout.write(pkt.raw)
-                    raw_written += len(pkt.raw)
 
-                    if (args.flush_every > 0) and (raw_written % args.flush_every < len(pkt.raw)):
+                    raw_written += len(rec) + len(pkt.raw)
+
+                    if (
+                            args.flush_every > 0
+                            and raw_written % args.flush_every < (len(rec) + len(pkt.raw))
+                    ):
                         fout.flush()
-                        os.fsync(fout.fileno())
 
                     seq = pkt.header.seq
                     if last_seq is not None:
@@ -396,13 +541,13 @@ def main() -> int:
                             seq_gaps += 1
                             if not args.quiet:
                                 print(
-                                    f"[SEQ_GAP   ] expected={expected} got={seq} "
+                                    f"[SEQ_GAP          ] expected={expected} got={seq} "
                                     f"delta={(seq - expected) & 0xFFFF}"
                                 )
                     last_seq = seq
 
                     if args.quiet:
-                        quiet_line = quiet_rotation_marker_text(pkt)
+                        quiet_line = quiet_packet_text(pkt)
                         if quiet_line is not None:
                             print(quiet_line)
                     else:

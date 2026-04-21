@@ -1,53 +1,85 @@
 //
 // Created by dondo on 11/11/25.
 //
-
-
-
-
 #include "rotation/Inc/rotate_in_place.h"
 #include <math.h>
 #include <stdint.h>
 #include "tim.h"
 
 #include "conf/config.h"
-#include <stdint.h>
 #include <stdio.h>
 
 #include "adc.h"
 #include "rotation/Inc/usb_ring.h"
 
-#pragma pack(push, 1);
-typedef struct {
-  uint16_t c1;
-  uint16_t c2;
-  uint16_t c3;
-  uint32_t t0_ms;
-} UsbRotEnc0Payload;
-
-enum {
-  USB_BAT_FLAG_START    = 0x01,
-  USB_BAT_FLAG_PERIODIC = 0x02,
-  USB_BAT_FLAG_END      = 0x03,
-
-  USB_STATUS_FLAG_ENC0  = 0x10,
-
-  USB_ERR_STOP_WARN     = 0x1001,
-  USB_ERR_STOP_ABORT    = 0x1002
-};
 
 
+
+
+
+static inline uint32_t motor_now_us(void)
+{
+  uint32_t overflows_1;
+  uint32_t counter;
+  uint32_t overflows_2;
+
+  do {
+    overflows_1 = tim6_overflow_count;
+    counter = __HAL_TIM_GET_COUNTER(&htim6);
+    overflows_2 = tim6_overflow_count;
+  } while (overflows_1 != overflows_2);
+
+  return overflows_1 * 65536u + counter;
+}
+
+static inline void motor_timer_reset(void)
+{
+  __disable_irq();
+
+  tim6_overflow_count = 0;
+  __HAL_TIM_CLEAR_FLAG(&htim6, TIM_FLAG_UPDATE);
+  __HAL_TIM_SET_COUNTER(&htim6, 0);
+  __enable_irq();
+}
+
+
+static void rot_send_sync_start(const uint32_t t_sync_us)
+{
+  UsbRotSyncStartPayload sync_start = {
+    .t0_us = t_sync_us
+  };
+
+  usb_send_packet(
+      USB_PKT_MOTOR_SYNC_START,
+      USB_PKT_FLAG_NONE,
+      &sync_start,
+      sizeof(sync_start)
+  );
+}
 
 
 
 // send short pulse (blocking, short OK)
-void sync_pulse_ms(uint32_t ms)
+void sync_pulse_ms_start(uint32_t ms)
+{
+  motor_timer_reset();
+  const uint32_t t_sync_us = motor_now_us();
+  HAL_GPIO_WritePin(SYNC_OUT_GPIO_Port, SYNC_OUT_Pin, GPIO_PIN_SET);
+
+  /* [ROT] SYNC_START t0_us=0 */
+  rot_send_sync_start(t_sync_us);
+  tim6_delay_ms(ms);
+  HAL_GPIO_WritePin(SYNC_OUT_GPIO_Port, SYNC_OUT_Pin, GPIO_PIN_RESET);
+}
+
+// send short pulse (blocking, short OK)
+void sync_pulse_ms_end(uint32_t ms)
 {
   HAL_GPIO_WritePin(SYNC_OUT_GPIO_Port, SYNC_OUT_Pin, GPIO_PIN_SET);
   tim6_delay_ms(ms);
-  // // oder dwt_delay_us(ms*1000)
   HAL_GPIO_WritePin(SYNC_OUT_GPIO_Port, SYNC_OUT_Pin, GPIO_PIN_RESET);
 }
+
 
 
 
@@ -195,8 +227,6 @@ static void encoder_ab_sim_update(uint32_t now_ms)
 
 
 
-
-
 static void rot_send_start(const float deg, const float rate_deg_s,
                            const int8_t dir_sign,
                             const uint32_t target_counts,
@@ -222,7 +252,7 @@ static void rot_send_enc0(const uint16_t c10, const uint16_t c20,
      .c1    = c10,
      .c2    = c20,
      .c3    = c30,
-     .t0_ms = t_start
+     .t0_us = t_start
    };
    usb_send_packet(USB_PKT_STATUS, USB_STATUS_FLAG_ENC0,
                    &enc0, sizeof(enc0));
@@ -241,13 +271,13 @@ static void rot_send_enc0(const uint16_t c10, const uint16_t c20,
                    &bat_start, sizeof(bat_start));
 }
 
-static void rot_send_bat_periodic(const uint32_t t_rel_ms,
+static void rot_send_bat_periodic(const uint32_t t_rel_us,
                                   const Millivolt bat_mv,
                                   const uint32_t prog,
                                   const double deg_prog)
 {
   UsbBatPeriodicPayload bat_periodic = {
-    .t_rel_ms = t_rel_ms,
+    .t_rel_us = t_rel_us,
     .bat_mv   = (uint16_t)bat_mv,
     .reserved = 0u,
     .prog     = prog,
@@ -258,12 +288,12 @@ static void rot_send_bat_periodic(const uint32_t t_rel_ms,
                   &bat_periodic, sizeof(bat_periodic));
 }
 
-static void rot_send_run(const uint32_t t_rel_ms, const uint32_t prog,
+static void rot_send_run(const uint32_t t_rel_us, const uint32_t prog,
                           const double  deg_prog, const int32_t err_cnt,
                           const uint32_t tol_counts)
 {
    const UsbRotRunPayload rot_run = {
-     .t_rel_ms = t_rel_ms,
+     .t_rel_us = t_rel_us,
      .prog     = prog,
      .deg_prog  = (float)deg_prog,
      .err_cnt  = err_cnt,
@@ -273,13 +303,13 @@ static void rot_send_run(const uint32_t t_rel_ms, const uint32_t prog,
                    &rot_run, sizeof(rot_run));
 }
 
-static void rot_send_reach(const uint32_t t_rel_ms, const uint32_t prog,
+static void rot_send_reach(const uint32_t t_rel_us, const uint32_t prog,
                             const double deg_prog, const uint32_t target_counts,
                             const uint32_t tol_counts,
                             const uint32_t cnt_per_360_m3)
 {
    UsbRotReachPayload rot_reach = {
-     .t_rel_ms   = t_rel_ms,
+     .t_rel_us   = t_rel_us,
      .prog       = prog,
      .deg_prog   = (float)deg_prog,
      .target_cnt = target_counts,
@@ -452,7 +482,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   // Fortschritts-Watchdog
   uint32_t last_prog_counts = 0;
   uint32_t last_prog_t      = t_start;
-  uint32_t last_dbg_t = t_start;
 
 
   // ===== Batterie-Debug =====
@@ -472,6 +501,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
   bool reached = false;
   uint32_t t_reach_ms = 0;
+  int32_t last_run_deg = -1;
   for (;;)
   {
     const uint32_t t = HAL_GetTick();
@@ -501,7 +531,8 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     if ((t - last_ctrl_t) >= CTRL_PERIOD_MS) {
       // 1) send START pulse
       if (!start_sig_send_sucseffully) {
-        sync_pulse_ms(1);
+
+        sync_pulse_ms_start(1);
 
         // Diese ist wichtig damit Tim15 zwischen Drehungen resetet wird,
         // sodass Tim15 nicht bei einem undefinierten Zustand anfängt
@@ -521,7 +552,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
 
         // "[ROT] ENC0 c1=%u c2=%u c3=%u t0=%lu\r\n"
-        rot_send_enc0(c10, c20, c30, t_start);
+        rot_send_enc0(c10, c20, c30, motor_now_us());
 
         // Batterie-Startwert einmal ausgeben
         // So sieht man in den Tests direkt, mit welcher Spannung die Drehung begonnen hat
@@ -579,9 +610,9 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
 
     // ===== Batterie-Debug nur selten ausgeben =====
-    // Nicht in jedem Loop messen, sondern z. B. nur einmal pro 4-Sekunde.
+    // Nicht in jedem Loop messen, sondern z. B. nur einmal pro 5-Sekunde.
     // Grund: MeasureBatteryVoltage() ist blockierend und soll die Regelung nicht stören.
-    if ((t - last_bat_dbg_t) >= 2000u) {
+    if ((t - last_bat_dbg_t) >= 5000u) {
       last_bat_dbg_t = t;
 
       // Aktuelle Batteriespannung messen
@@ -597,21 +628,37 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
 
       // "[BAT] t=%lu bat=%lumV prog=%lu (%.2fdeg)\r\n"
-      rot_send_bat_periodic((t - t_start), bat_mv, prog, deg_prog);
+      rot_send_bat_periodic(motor_now_us(), bat_mv, prog, deg_prog);
     }
 
+    /* Round the current encoder progress to the nearest whole degree.
+     * This integer degree is only used as a trigger so we send at most one RUN
+     * packet per degree step.
+     */
+    int32_t deg_now = (int32_t)((prog * 360u + (cnt_per_360_m3 / 2u)) / cnt_per_360_m3);
 
-    if ((t - last_dbg_t) >= 500u) {  // alle 500 ms
-      last_dbg_t = t;
-
+    /* Send a new RUN packet only when a new whole degree is reached.
+     * The payload still contains the precise continuous angle (deg_prog),
+     * while deg_now is only used for the one-packet-per-degree check.
+     */
+    if (start_sig_send_sucseffully && deg_now != last_run_deg){
+      /* Continuous rotation angle in degrees based on the current encoder progress.
+       * Unlike deg_now, this keeps the fractional part and is sent for finer analysis.
+       */
       const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
-      const int32_t err_cnt = (int32_t)target_counts - (int32_t)prog;
 
-      // "[ROT] RUN t=%lu prog=%lu (%.2fdeg) err_cnt=%ld tol=%lu\r\n"
-      rot_send_run((t - t_start), prog, deg_prog, err_cnt, tol_counts);
+      /* Remaining encoder counts until the target position is reached.
+       * Positive means there are still counts left to rotate.
+       */
+      const int32_t err_cnt = (int32_t)target_counts - (int32_t)prog;
+      last_run_deg = deg_now;
+      /* Old text format:
+       * "[ROT] RUN t=%lu prog=%lu (%.2fdeg) err_cnt=%ld tol=%lu\r\n"
+       */
+      rot_send_run(motor_now_us(), prog, deg_prog, err_cnt, tol_counts);
     }
 
-    // 10-ms-Takt einhalten – im Wait noch mal TX pumpen #2#
+    // 10-ms-Takt einhalten – im Wait noch mal TX pumpen
     while (HAL_GetTick() - t < 1) {
       usb_tx_service();      // Puffer leeren, falls USB beschäftigt
     }
@@ -625,7 +672,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
 
       // "[ROT] REACH t=%lu prog=%lu (%.2fdeg) target=%lu tol=%lu (%.2fdeg)\r\n"
-      rot_send_reach((uint32_t)(t_reach - t_start), prog, deg_prog, target_counts, tol_counts, cnt_per_360_m3);
+      rot_send_reach(motor_now_us(), prog, deg_prog, target_counts, tol_counts, cnt_per_360_m3);
 
       reached = true;
       break;
@@ -776,8 +823,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       encoder_ab_sim_update(HAL_GetTick());
       tim6_delay_ms(1);
     }
-
-    sync_pulse_ms(1);
+    sync_pulse_ms_end(1);
     tim15_encoder_sim_stop_clean();
 
   }

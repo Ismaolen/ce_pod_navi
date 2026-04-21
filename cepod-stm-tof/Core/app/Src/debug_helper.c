@@ -163,7 +163,7 @@ void tof_test_20_scans_matrix(void)
     }
 
     while (got < 10u) {
-        (void)sensor_min_poll(0.0);
+        (void)sensor_min_poll(0, 0.0);
 
         if (sensor_min_pop_packet(&pkt)) {
             got++;

@@ -112,8 +112,8 @@ uint32_t enc_sync_zero = 0;
 // --- die Flag, die in der ISR gesetzt wird ---
 // volatile, weil sie von ISR und von Main/Loop gelesen/geschrieben wird.
 volatile uint8_t sync_start_flag = 0;
-
-
+volatile uint32_t sync_event_us = 0;
+volatile bool measuring = false;
 /* --------------------------
    EXTI Callback (ISR-seitig)
    --------------------------
@@ -124,6 +124,16 @@ volatile uint8_t sync_start_flag = 0;
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
   if (GPIO_Pin == SYNC_IN_Pin) {
+
+    if (!measuring) {
+      __HAL_TIM_SET_COUNTER(&htim5, 0);
+      __HAL_TIM_CLEAR_FLAG(&htim5, TIM_FLAG_UPDATE);
+      sync_event_us = __HAL_TIM_GET_COUNTER(&htim5);
+    }
+    //else { // später wenn wir sync end senden möchten
+    //  sync_event_us = __HAL_TIM_GET_COUNTER(&htim5);
+    //}
+
     // sehr kurz: nur die shared volatile-Flag setzen
     sync_start_flag = 1;
     return;
@@ -163,6 +173,21 @@ static inline void tof_usb_send_pending_packets(void)
       break;
                          }
   }
+}
+
+
+static void tof_send_sync_start(uint32_t tof_sync_start_us)
+{
+  const UsbTofSyncStartPayload sync_start = {
+    .t0_us = tof_sync_start_us
+  };
+
+  usb_send_packet(
+      USB_PKT_TOF_SYNC_START,
+      USB_PKT_FLAG_NONE,
+      &sync_start,
+      (uint16_t)sizeof(sync_start)
+  );
 }
 
 bool tof_usb_preinit(void)
@@ -278,7 +303,7 @@ int mood = 1;
     // Encoder-Konfiguration
 //#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
 // #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
-#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
+#define CNT_PER_360  5689u   // Encoder-Counts pro 360°
 
 
     // kommt aus EXTI-ISR
@@ -310,7 +335,7 @@ int mood = 1;
     last_cnt       = cnt_zero;
     acc_counts_abs = 0;
 
-    bool measuring = false;
+    // bool measuring = false;
     bool first     = true;
     bool is_end = false;
 
@@ -328,6 +353,10 @@ int mood = 1;
         DEBUG_timing = 0;
 
         if (!measuring) {
+
+          uint32_t tof_sync_start_us = sync_event_us;
+          tof_send_sync_start(tof_sync_start_us);
+
           // START einer neuen Messung
           measuring     = true;
           cnt_zero       = now_cnt;
@@ -341,7 +370,7 @@ int mood = 1;
 
 
           // 0° sofort auslösen (optional)
-          (void)sensor_min_poll((double)0);
+          (void)sensor_min_poll((double)0, 0.0f);
           tof_usb_send_pending_packets();
 
           // nächste Schwelle = erstes Grad
@@ -399,9 +428,10 @@ int mood = 1;
 
           // genau 1 Frame pro Grad: 0..359
           const uint16_t angle_x100 = (uint16_t)(scan_idx * 100u);
+          double angle_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
 
           // 1) Poll mit festem Gradstempel
-          bool got = sensor_min_poll((double)angle_x100);
+          bool got = sensor_min_poll((double)angle_x100, (float)angle_deg);
 
           // Fertige Pakete sofort weiterschieben
           tof_usb_send_pending_packets();
