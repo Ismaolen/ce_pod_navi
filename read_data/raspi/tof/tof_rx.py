@@ -6,46 +6,55 @@
 Receive STM-ToF binary packets over USB CDC (serial),
 show frames live in readable form, and save them to .bin files.
 
-This script expects one USB packet type:
-
+Supported STM USB packet types:
 - USB_PKT_TOF_FRAME (0x01)
+- USB_PKT_TOF_SYNC_START (0x02)
 
-Each received USB packet contains:
-- a small STM USB header
-- one full sensor_min_frame_t payload
+Each received USB frame packet contains:
+- a small STM USB packet header
+- one compact UsbTofFramePayload
 
-The payload is not reduced here.
-It still contains the complete legacy STM-ToF frame layout.
+The compact UsbTofFramePayload contains only:
+- TIM5-based STM-ToF timestamp
+- encoder-based actual angle
+- triggered angle in 0.01 degree units
+- resolution
+- distance map
 
 Saved .bin file format:
-Each stored frame is written as:
+Each stored record is written as:
 
-    [raspi_timestamp_ns + frame_len] + [patched legacy frame]
+    [raspi_timestamp_ns + record_type + payload_len] + [payload]
 
 This means:
-- a RasPi timestamp is added for every received frame
-- then the full legacy frame is stored
+- a RasPi timestamp is added for every received record
+- the record type identifies whether the payload is a ToF frame or a ToF sync-start packet
+- the payload is stored exactly as received or reconstructed for the corresponding record type
 
 Capture record header:
     uint64_t raspi_timestamp_ns
-    uint16_t frame_len
+    uint8_t  record_type
+    uint16_t payload_len
 
 USB packet header (little endian):
-    uint16_t magic   = 0xA55A
-    uint8_t  type    = 0x01 for USB_PKT_TOF_FRAME
+    uint16_t magic = 0xA55A
+    uint8_t  type
     uint8_t  flags
     uint16_t len
     uint16_t seq
 
-Stored frame content:
-- full sensor_min_frame_t
-- angle is patched for logging/output so that displayed angles are one-based
+Stored payload types:
+- REC_TYPE_TOF_FRAME:
+    compact UsbTofFramePayload
+- REC_TYPE_TOF_SYNC_START:
+    uint32_t t0_us
 
 This script:
 - reads STM USB packets from the serial port
-- validates the USB header
-- extracts the legacy ToF frame
-- adds a RasPi timestamp
+- validates the USB packet header
+- extracts compact UsbTofFramePayload packets
+- extracts ToF sync-start packets
+- adds a RasPi timestamp to each stored record
 - writes one .bin file per detected round
 - optionally prints live frame output
 """
@@ -62,45 +71,21 @@ import serial
 # STM-TOF payload
 # =========================
 
-HDR_FMT = "<IxxxxdfBBxxI"
-HDR_STRUCT = struct.Struct(HDR_FMT)
-HDR_SIZE = HDR_STRUCT.size
+
 '''
 Header
-t_int_us          uint32
-padding           4 bytes
-angle_deg_x100    double
-angle_encoder_deg float
-res_w             uint8
-res_h             uint8
-padding           2 bytes
-fields_mask       uint32
+<I      uint32_t t_int_us
+f       float angle_encoder_deg
+H       uint16_t angle_x100
+B       uint8_t res_w
+B       uint8_t res_h
+64h     int16_t distance_mm[64]
 '''
-# 28 Byte Header + 1156 Byte Nutzdaten = 1184 Byte ToF-Frame
-FULL_PAYLOAD_SIZE = 1156
-FRAME_SIZE = HDR_SIZE + FULL_PAYLOAD_SIZE
+TOF_FRAME_FMT = "<IfHBB64h"
+TOF_FRAME_STRUCT = struct.Struct(TOF_FRAME_FMT)
+FRAME_SIZE = TOF_FRAME_STRUCT.size  # 140 Byte
 
-DIST_FMT = "<64h"
-DIST_STRUCT = struct.Struct(DIST_FMT)
-DIST_OFFSET = HDR_SIZE
 
-F_DISTANCE = 1 << 0
-F_TARGET_STATUS = 1 << 1
-F_RANGE_SIGMA = 1 << 2
-F_SIGNAL_SPAD = 1 << 3
-F_AMBIENT_SPAD = 1 << 4
-F_NB_SPADS = 1 << 5
-F_REFLECTANCE = 1 << 6
-
-FIELDS_MASK_ALLOWED = (
-    F_DISTANCE
-    | F_TARGET_STATUS
-    | F_RANGE_SIGMA
-    | F_SIGNAL_SPAD
-    | F_AMBIENT_SPAD
-    | F_NB_SPADS
-    | F_REFLECTANCE
-)
 
 # =========================
 # USB packet header
@@ -127,23 +112,28 @@ CAPTURE_REC_STRUCT = struct.Struct("<QBH")
 REC_TYPE_TOF_FRAME = 1
 REC_TYPE_TOF_SYNC_START = 2
 
-def remap_angle_x100_for_one_based(angle_x100: float) -> float:
-    return angle_x100 + 100.0
-
-
-def plausible_legacy_header_from_buffer(buf: bytearray):
-    if len(buf) < HDR_SIZE:
+def plausible_tof_frame_payload_from_buffer(buf: bytearray):
+    if len(buf) < FRAME_SIZE:
         return None
 
-    t_int_us, angle_x100, angle_encoder_deg, rw, rh, mask = HDR_STRUCT.unpack_from(buf, 0)
+    unpacked = TOF_FRAME_STRUCT.unpack_from(buf, 0)
+
+    t_int_us = unpacked[0]
+    angle_encoder_deg = unpacked[1]
+    angle_x100 = unpacked[2]
+    rw = unpacked[3]
+    rh = unpacked[4]
+
     if rw not in (4, 8) or rh not in (4, 8):
         return None
-    if (mask & ~FIELDS_MASK_ALLOWED) != 0:
-        return None
-    if not (0.0 <= angle_x100 < 36000.0):
+
+    if rw != rh:
         return None
 
-    return t_int_us, angle_x100, angle_encoder_deg, rw, rh, mask
+    if not (0 <= angle_x100 <= 36000):
+        return None
+
+    return t_int_us, angle_encoder_deg, angle_x100, rw, rh
 
 
 def plausible_usb_header_from_buffer(buf: bytearray):
@@ -167,7 +157,8 @@ def plausible_usb_header_from_buffer(buf: bytearray):
     return magic, pkt_type, flags, payload_len, seq
 
 
-def usb_packet_to_legacy_frame(packet_bytes: bytes) -> bytes:
+
+def usb_packet_to_tof_frame_payload(packet_bytes: bytes) -> bytes:
     if len(packet_bytes) < USB_HDR_SIZE:
         raise ValueError("USB-Paket zu kurz")
 
@@ -178,7 +169,7 @@ def usb_packet_to_legacy_frame(packet_bytes: bytes) -> bytes:
     if pkt_type != USB_PKT_TOF_FRAME:
         raise ValueError(f"Ungueltiger Packet-Typ: 0x{pkt_type:02X}")
     if payload_len != FRAME_SIZE:
-        raise ValueError(f"Ungueltige Payload-Laenge: {payload_len}")
+        raise ValueError(f"Ungueltige Payload-Laenge: {payload_len}, erwartet {FRAME_SIZE}")
 
     end = USB_HDR_SIZE + payload_len
     if len(packet_bytes) < end:
@@ -186,9 +177,8 @@ def usb_packet_to_legacy_frame(packet_bytes: bytes) -> bytes:
 
     frame_bytes = packet_bytes[USB_HDR_SIZE:end]
 
-    # Sicherheitscheck: Inhalt soll weiterhin ein plausibles sensor_min_frame_t sein.
-    if plausible_legacy_header_from_buffer(bytearray(frame_bytes)) is None:
-        raise ValueError("USB-Nutzlast enthaelt kein plausibles sensor_min_frame_t")
+    if plausible_tof_frame_payload_from_buffer(bytearray(frame_bytes)) is None:
+        raise ValueError("USB-Nutzlast enthaelt kein plausibles UsbTofFramePayload")
 
     return frame_bytes
 
@@ -220,34 +210,26 @@ def usb_packet_to_sync_start(packet_bytes: bytes) -> dict:
     }
 
 def parse_frame_min(frame_bytes: bytes) -> dict:
-    t_int_us, angle_x100, angle_encoder_deg, rw, rh, mask = HDR_STRUCT.unpack_from(frame_bytes, 0)
-    distance_mm = DIST_STRUCT.unpack_from(frame_bytes, DIST_OFFSET)
+    if len(frame_bytes) != FRAME_SIZE:
+        raise ValueError(f"Ungueltige Frame-Laenge: {len(frame_bytes)}")
+    unpacked = TOF_FRAME_STRUCT.unpack_from(frame_bytes, 0)
+
+    t_int_us = unpacked[0]
+    angle_encoder_deg = unpacked[1]
+    angle_x100 = unpacked[2]
+    rw = unpacked[3]
+    rh = unpacked[4]
+    distance_mm = unpacked[5:]
 
     count = rw * rh
+
     return {
         "t_int_us": t_int_us,
         "angle_x100": angle_x100,
         "angle_encoder_deg": angle_encoder_deg,
         "res": (rw, rh),
-        "mask": mask,
         "distance_mm": distance_mm[:count],
     }
-
-
-def patch_frame_angle_for_log(frame_bytes: bytes) -> bytes:
-    t_int_us, angle_x100, angle_encoder_deg, rw, rh, mask = HDR_STRUCT.unpack_from(frame_bytes, 0)
-    angle_x100 = remap_angle_x100_for_one_based(angle_x100)
-
-    patched = bytearray(frame_bytes)
-    patched[:HDR_SIZE] = HDR_STRUCT.pack(
-        t_int_us,
-        angle_x100,
-        angle_encoder_deg,
-        rw,
-        rh,
-        mask,
-    )
-    return bytes(patched)
 
 
 def fmt_grid(values, rw, rh, width=5):
@@ -260,13 +242,13 @@ def fmt_grid(values, rw, rh, width=5):
 
 def print_frame_live(f: dict, fps: float | None, frame_no: int):
     rw, rh = f["res"]
-    angle = remap_angle_x100_for_one_based(f["angle_x100"]) / 100.0
+    angle = f["angle_x100"] / 100.0
 
     print(
-        f"sensor_min_frame_t | frame/angle={frame_no}/{angle:0.2f}°\n"
+        f"UsbTofFramePayload | frame/angle={frame_no}/{angle:0.2f}°\n"
         f"t={f['t_int_us']} us "
         f"angle_encoder={f['angle_encoder_deg']:0.6f}° "
-        f"res={rw}x{rh} mask=0x{f['mask']:08X}"
+        f"res={rw}x{rh}"
     )
 
     if fps is not None:
@@ -418,7 +400,7 @@ def read_stream(
             # =========================
             if pkt_type == USB_PKT_TOF_FRAME:
                 try:
-                    frame_bytes = usb_packet_to_legacy_frame(packet_bytes)
+                    frame_bytes = usb_packet_to_tof_frame_payload(packet_bytes)
                 except ValueError as e:
                     if not quiet:
                         print(f"[WARN] Frame-Paket verworfen: {e}", file=sys.stderr)
@@ -457,7 +439,7 @@ def read_stream(
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Live-Ansicht + Logging fuer Hypothese 1.1: USB-Header neu, sensor_min_frame_t-Nutzlast unveraendert."
+        description="Live-Ansicht + Logging: kompakte ToF-Nutzlast mit Distanzmatrix."
     )
     ap.add_argument("-p", "--port", default="/dev/ttyACM0", help="Serieller Port")
     ap.add_argument("-b", "--baud", type=int, default=115200, help="Baudrate")

@@ -26,24 +26,22 @@ Record types:
 ToF sync-start payload:
     uint32_t t0_us
 
-ToF frame content:
-- full sensor_min_frame_t as saved by tof_rx.py
-- header + payload exactly as received from STM-ToF
-- the frame contains:
+ToF frame payload:
+    compact UsbTofFramePayload as saved by tof_rx.py
+
+UsbTofFramePayload layout:
     uint32_t t_int_us
-    double   angle_deg_x100
     float    angle_encoder_deg
+    uint16_t angle_x100
     uint8_t  res_w
     uint8_t  res_h
-    uint32_t fields_mask
-    ...
-    distance_mm[64]
+    int16_t  distance_mm[64]
 
 This script:
 - reads capture records from the .bin file
 - extracts the RasPi timestamp and record type
 - decodes ToF sync-start records
-- validates and decodes ToF frame records
+- validates and decodes compact ToF frame records
 - writes readable text output including:
     time=HH:MM:SS.mmm
     ts_ns=...
@@ -61,38 +59,12 @@ import datetime as dt
 
 
 # =========================
-# STM-TOF payload
+# STM-TOF compact payload
 # =========================
 
-HDR_FMT = "<IxxxxdfBBxxI"
-HDR_STRUCT = struct.Struct(HDR_FMT)
-HDR_SIZE = HDR_STRUCT.size
-
-# 28 Byte Header + 1156 Byte Nutzdaten = 1184 Byte ToF-Frame
-FULL_PAYLOAD_SIZE = 1156
-FRAME_SIZE = HDR_SIZE + FULL_PAYLOAD_SIZE
-
-DIST_FMT = "<64h"
-DIST_STRUCT = struct.Struct(DIST_FMT)
-DIST_OFFSET = HDR_SIZE
-
-F_DISTANCE = 1 << 0
-F_TARGET_STATUS = 1 << 1
-F_RANGE_SIGMA = 1 << 2
-F_SIGNAL_SPAD = 1 << 3
-F_AMBIENT_SPAD = 1 << 4
-F_NB_SPADS = 1 << 5
-F_REFLECTANCE = 1 << 6
-
-FIELDS_MASK_ALLOWED = (
-        F_DISTANCE
-        | F_TARGET_STATUS
-        | F_RANGE_SIGMA
-        | F_SIGNAL_SPAD
-        | F_AMBIENT_SPAD
-        | F_NB_SPADS
-        | F_REFLECTANCE
-)
+TOF_FRAME_FMT = "<IfHBB64h"
+TOF_FRAME_STRUCT = struct.Struct(TOF_FRAME_FMT)
+FRAME_SIZE = TOF_FRAME_STRUCT.size  # 140 Byte
 
 
 # =========================
@@ -111,44 +83,54 @@ SYNC_START_STRUCT = struct.Struct("<I")
 SYNC_START_SIZE = SYNC_START_STRUCT.size
 
 
-def plausible_header(frame_bytes: bytes):
-    if len(frame_bytes) < HDR_SIZE:
+def plausible_tof_frame_payload(payload: bytes):
+    if len(payload) != FRAME_SIZE:
         return None
 
     try:
-        t_int_us, angle_x100, angle_encoder_deg, rw, rh, mask = HDR_STRUCT.unpack_from(frame_bytes, 0)
+        unpacked = TOF_FRAME_STRUCT.unpack_from(payload, 0)
     except struct.error:
         return None
 
+    t_int_us = unpacked[0]
+    angle_encoder_deg = unpacked[1]
+    angle_x100 = unpacked[2]
+    rw = unpacked[3]
+    rh = unpacked[4]
+
     if rw not in (4, 8) or rh not in (4, 8):
         return None
-    if (mask & ~FIELDS_MASK_ALLOWED) != 0:
+
+    if rw != rh:
         return None
-    if not (0.0 <= angle_x100 < 36100.0):
+
+    if not (0 <= angle_x100 <= 36000):
         return None
 
-    return t_int_us, angle_x100, angle_encoder_deg, rw, rh, mask
+    return t_int_us, angle_encoder_deg, angle_x100, rw, rh
 
 
-def parse_frame_min(frame_bytes: bytes) -> dict:
-    header = plausible_header(frame_bytes)
+def parse_frame_min(payload: bytes) -> dict:
+    header = plausible_tof_frame_payload(payload)
     if header is None:
-        raise ValueError("Ungueltiger Frame-Header")
+        raise ValueError("Ungueltiger UsbTofFramePayload")
 
-    t_int_us, angle_x100, angle_encoder_deg, rw, rh, mask = header
+    unpacked = TOF_FRAME_STRUCT.unpack_from(payload, 0)
 
-    try:
-        distance_mm = DIST_STRUCT.unpack_from(frame_bytes, DIST_OFFSET)
-    except struct.error as e:
-        raise ValueError(f"Ungueltige Distanzdaten: {e}") from e
+    t_int_us = unpacked[0]
+    angle_encoder_deg = unpacked[1]
+    angle_x100 = unpacked[2]
+    rw = unpacked[3]
+    rh = unpacked[4]
+    distance_mm = unpacked[5:]
 
     count = rw * rh
+
     return {
         "t_int_us": t_int_us,
         "angle_x100": angle_x100,
         "angle_encoder_deg": angle_encoder_deg,
         "res": (rw, rh),
-        "mask": mask,
         "distance_mm": distance_mm[:count],
     }
 
@@ -192,9 +174,7 @@ def sync_start_to_text(sync: dict, sync_no: int, ts_ns: int) -> str:
 
 def frame_to_text(f: dict, frame_no: int, ts_ns: int) -> str:
     rw, rh = f["res"]
-    # Anzeige wie früher einbasiert:
-    # Rohwinkel aus STM-ToF + 1 Grad
-    angle_deg = (f["angle_x100"] + 100.0) / 100.0
+    angle_deg = f["angle_x100"] / 100.0
 
     d = [x for x in f["distance_mm"] if x > 0]
     if d:
@@ -207,10 +187,10 @@ def frame_to_text(f: dict, frame_no: int, ts_ns: int) -> str:
 
     return (
         f"time={format_ts_ns(ts_ns)} ts_ns={ts_ns}  "
-        f"sensor_min_frame_t | frame/angle={frame_no}/{angle_deg:0.2f}°\n"
+        f"UsbTofFramePayload | frame/angle={frame_no}/{angle_deg:0.2f}°\n"
         f"t={f['t_int_us']} us "
         f"angle_encoder={f['angle_encoder_deg']:0.6f}° "
-        f"res={rw}x{rh} mask=0x{f['mask']:08X}\n"
+        f"res={rw}x{rh}\n"
         f"{stats}\n"
         f"\n"
         f"distance_mm:\n"
@@ -240,7 +220,6 @@ def iter_capture_records(data: bytes):
 
     if offset != total:
         raise ValueError(f"Rest-Bytes nach Capture-Records: {total - offset}")
-
 
 
 def convert_bin_to_txt(bin_path: Path, out_path: Path | None = None, strict: bool = False) -> Path:
@@ -304,6 +283,7 @@ def convert_bin_to_txt(bin_path: Path, out_path: Path | None = None, strict: boo
 
     return out_path
 
+
 def collect_bin_files(inputs: Iterable[str], recursive: bool = False) -> List[Path]:
     files: List[Path] = []
     for item in inputs:
@@ -331,7 +311,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(
         description=(
             "Wandelt .bin-Dateien aus tof_rx.py in .txt um. "
-            "Erwartet das aktuelle Record-Format mit ToF-Frame- und ToF-Sync-Start-Records."
+            "Erwartet das aktuelle Record-Format mit kompakten ToF-Frame- und ToF-Sync-Start-Records."
         )
     )
     ap.add_argument(

@@ -23,6 +23,9 @@ extern "C" {
 /* optional flags */
 #define USB_PKT_FLAG_NONE       0x00u
 
+/* fixed ToF payload geometry */
+#define USB_TOF_ZONE_COUNT      64u
+
 /* packet types used on STM-TOF
  */
 typedef enum {
@@ -57,6 +60,24 @@ typedef struct {
 
 
 
+
+/* =========================
+* ToF USB payload
+* =========================
+* Slim payload for efficient USB transfer:
+* - exact timestamp
+* - angle in 0.01 degree units
+* - resolution
+* - timestamp, triggered angle, encoder angle, resolution, distance map
+*/
+typedef struct {
+    uint32_t t_int_us;                         /* TIM5-based timestamp in us */
+    float    angle_encoder_deg;                /* encoder-based actual angle */
+    uint16_t angle_x100;                      /* 0..36000 */
+    uint8_t  res_w;                           /* 4 or 8 */
+    uint8_t  res_h;                           /* 4 or 8 */
+    int16_t  distance_mm[USB_TOF_ZONE_COUNT]; /* 64 zones for 8x8 */
+} UsbTofFramePayload;
 
 
 /**

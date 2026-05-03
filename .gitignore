@@ -17,3 +17,5 @@ scripts/
 *.map
 *.d
 *.bin
+cepod-stm-motor/.settings/language.settings.xml
+cepod-stm-tof/.settings/language.settings.xml

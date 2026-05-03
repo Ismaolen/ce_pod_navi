@@ -558,6 +558,7 @@ bool sensor_min_poll(double angle_deg_x100, float angle_encoder_deg)
 
     /* Frame befüllen */
     sensor_min_frame_t f;
+    (void)memset(&f, 0, sizeof(f));
     f.t_int_us        = smi_now_us();
     f.angle_deg_x100  = angle_deg_x100;
     f.angle_encoder_deg = angle_encoder_deg;

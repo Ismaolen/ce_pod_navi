@@ -159,21 +159,42 @@ static inline void wait_usb_configured(void)
 
 
 
-
-
+// static uint32_t g_tof_usb_drop_cnt = 0u;
 static inline void tof_usb_send_pending_packets(void)
 {
   sensor_min_frame_t pkt;
 
   while (sensor_min_pop_packet(&pkt)) {
+    UsbTofFramePayload out;
+    uint16_t angle_x100;
+
+    if (pkt.angle_deg_x100 <= 0.0) {
+      angle_x100 = 0u;
+    } else if (pkt.angle_deg_x100 >= 36000.0) {
+      angle_x100 = 36000u;
+    } else {
+      angle_x100 = (uint16_t)(pkt.angle_deg_x100 + 0.5);
+    }
+
+    memset(&out, 0, sizeof(out));
+    out.t_int_us   = pkt.t_int_us;
+    out.angle_x100 = angle_x100;
+    out.angle_encoder_deg = pkt.angle_encoder_deg;
+    out.res_w      = pkt.res_w;
+    out.res_h      = pkt.res_h;
+    (void)memcpy(out.distance_mm, pkt.distance_mm, sizeof(out.distance_mm));
+
     if (!usb_send_packet(USB_PKT_TOF_FRAME,
                          USB_PKT_FLAG_NONE,
-                         &pkt,
-                         (uint16_t)sizeof(pkt))) {
+                         &out,
+                         (uint16_t)sizeof(out))) {
+      // g_tof_usb_drop_cnt++;
       break;
                          }
+
   }
 }
+
 
 
 static void tof_send_sync_start(uint32_t tof_sync_start_us)
