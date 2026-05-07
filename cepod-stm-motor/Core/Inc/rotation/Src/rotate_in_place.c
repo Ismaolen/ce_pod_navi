@@ -452,7 +452,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
 
 
-  bool start_sig_send_sucseffully = false;
 
 
   // 4) Safety/Heartbeat "primen", Regler aktivieren
@@ -474,7 +473,8 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   const uint16_t c20 = get_encoder(pod.m2);
   const uint16_t c30 = get_encoder(pod.m3);
   const uint32_t t_start     = HAL_GetTick();
-  uint32_t       last_ctrl_t = t_start;
+  uint32_t       last_ctrl_t = 0;
+  uint32_t       last_f_t = 0;
 
   // Für Look-Ahead/Toleranz: erwarteter Schritt bis zum nächsten Kontrollzyklus
   const float dt_s = (float)CTRL_PERIOD_MS / 1000.0f;
@@ -502,37 +502,25 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   bool reached = false;
   uint32_t t_reach_ms = 0;
   int32_t last_run_deg = -1;
+  bool start_sig_send_sucseffully = false;
+  bool sync_pulse_start = false;
+
   for (;;)
-  {
+    {
     const uint32_t t = HAL_GetTick();
     pod_ctrl.last_heartbeat = t;   // Heartbeat füttern, damit safe_mode NICHT triggert
 
-    // ===== Heartbeat selbst füttern (damit safe_mode nicht greift) =====
-
-    if (t - pod_ctrl.last_heartbeat > HEARTBEAT_MAXTIME) {
-      pod.safe_mode = true;
-      disable_motor(&motor1);
-      disable_motor(&motor2);
-      disable_motor(&motor3);
-      pod_ctrl.good_heartbeats = 0;
-    } else {
-      if (pod_ctrl.good_heartbeats < MAX_GOOD_HEARTBEATS) {
-        pod_ctrl.good_heartbeats++;
-      }
-      if ((pod.safe_mode == true) && (pod_ctrl.good_heartbeats == MAX_GOOD_HEARTBEATS)) {
-        enable_motor(&motor1); enable_speed_ctrl(&motor1);
-        enable_motor(&motor2); enable_speed_ctrl(&motor2);
-        enable_motor(&motor3); enable_speed_ctrl(&motor3);
-        pod.safe_mode = false;
-      }
+    if (!sync_pulse_start) {
+      sync_pulse_ms_start(1);
+      sync_pulse_start = true;
+      uint32_t t_sync_start_ms = HAL_GetTick();
+      last_f_t = t_sync_start_ms;
+      last_ctrl_t = t_sync_start_ms;
+      continue;
     }
 
-    // ===== Regler in fixer Periode takten =====
-    if ((t - last_ctrl_t) >= CTRL_PERIOD_MS) {
-      // 1) send START pulse
+    if ((t - last_f_t) >= (TOF_PERIOD_MS) ) {
       if (!start_sig_send_sucseffully) {
-
-        sync_pulse_ms_start(1);
 
         // Diese ist wichtig damit Tim15 zwischen Drehungen resetet wird,
         // sodass Tim15 nicht bei einem undefinierten Zustand anfängt
@@ -559,16 +547,43 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
         //"[BAT] START bat=%lumV\r\n"
         rot_send_bat_start(bat_start_mv);
       }
+
+      encoder_ab_sim_update(HAL_GetTick());
+      last_f_t = t;
+    }
+
+
+
+    // ===== Heartbeat selbst füttern (damit safe_mode nicht greift) =====
+
+    if (t - pod_ctrl.last_heartbeat > HEARTBEAT_MAXTIME) {
+      pod.safe_mode = true;
+      disable_motor(&motor1);
+      disable_motor(&motor2);
+      disable_motor(&motor3);
+      pod_ctrl.good_heartbeats = 0;
+    } else {
+      if (pod_ctrl.good_heartbeats < MAX_GOOD_HEARTBEATS) {
+        pod_ctrl.good_heartbeats++;
+      }
+      if ((pod.safe_mode == true) && (pod_ctrl.good_heartbeats == MAX_GOOD_HEARTBEATS)) {
+        enable_motor(&motor1); enable_speed_ctrl(&motor1);
+        enable_motor(&motor2); enable_speed_ctrl(&motor2);
+        enable_motor(&motor3); enable_speed_ctrl(&motor3);
+        pod.safe_mode = false;
+      }
+    }
+
+    // ===== Regler in fixer Periode takten =====
+    if (start_sig_send_sucseffully && (t - last_ctrl_t) >= CTRL_PERIOD_MS) {
+      // 1) send START pulse
+
       speed_ctrl_step(&motor1);
       speed_ctrl_step(&motor2);
       speed_ctrl_step(&motor3);
-      encoder_ab_sim_update(HAL_GetTick());
-
-
+      // encoder_ab_sim_update(HAL_GetTick());
       // Quadratur-Simulation nachführen (TIM15)
       // encoder_ab_sim_update(HAL_GetTick());
-
-
       last_ctrl_t = t;
     }
 

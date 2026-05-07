@@ -29,7 +29,9 @@ extern MotorDef motor3;
 extern PodDef pod;
 extern PodCtrlState pod_ctrl;
 
-#define CTRL_PERIOD_MS         20u     // Regler-Aufrufperiode (wie ~50 Hz)
+#define CTRL_PERIOD_MS         20u     // Regler-Aufrufperiode (wie ~ Hz)
+#define TOF_PERIOD_MS         10u     // Tof-Aufrufperiode (wie ~ Hz)
+
 #define STALL_DT_MS            20000u   // 20s ohne Fortschritt -> Abbruch
 #define MIN_STEP_DEG           1.0f    // "Fortschritt" wird ab 1° gezählt
 // #define MIN_TOL_DEG            0.5f    // mind. 0.5° Toleranz beim Ziel // alt

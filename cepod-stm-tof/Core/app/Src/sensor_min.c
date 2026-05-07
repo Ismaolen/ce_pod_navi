@@ -251,8 +251,8 @@ bool sensor_min_tof_init(void)
      */
 
     /* 8) Start des Ranging-Streams */
-    rc = vl53l5cx_start_ranging(&s_state.cfg);
-    if (rc != 0u) { printf("vl53l5cx_start_ranging Fehlgeschlagen 370\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
+    //rc = vl53l5cx_start_ranging(&s_state.cfg);
+    //if (rc != 0u) { printf("vl53l5cx_start_ranging Fehlgeschlagen 370\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
     s_state.state    = SENSOR_MIN_STATE_CONFIG;  // endgültig RUN nach erstem Poll
     s_state.last_err = SENSOR_MIN_ERR_NONE;

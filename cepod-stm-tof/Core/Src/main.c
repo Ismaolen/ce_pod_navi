@@ -388,6 +388,7 @@ int mood = 1;
 
           err_acc     = 0;
 
+          start_rang();
 
 
           // 0° sofort auslösen (optional)
@@ -405,7 +406,6 @@ int mood = 1;
           // printf("[ENC] SYNC START -> MEASURING\r\n");
           is_end = false;
 
-          start_rang();
 
         } else {
           DEBUG_timing = 0;
