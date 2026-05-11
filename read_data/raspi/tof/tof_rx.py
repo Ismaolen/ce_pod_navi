@@ -289,9 +289,19 @@ def read_stream(
     round_digits = max(2, len(str(total_rounds)))
 
     def open_new_log():
-        nonlocal log_f, frames_in_log, round_no
+        nonlocal log_f, frames_in_log, round_no, frame_no
+
+        if round_no >= total_rounds:
+            if not quiet:
+                print(
+                    f"[FERTIG] Angegebene Rundenzahl erreicht: {round_no}/{total_rounds}",
+                    file=sys.stderr,
+                )
+            return False
 
         round_no += 1
+        frame_no = 0
+
         ts = time.strftime("%Y_%m_%d__%H_%M")
         filename = Path(
             f"scan_{ts}_round_{round_no:0{round_digits}d}_of_{total_rounds}.bin"
@@ -302,12 +312,13 @@ def read_stream(
 
         print(f"[RUNDE] {round_no}/{total_rounds}", file=sys.stderr)
 
-        if (not quiet) and round_no > total_rounds:
-            print(
-                f"[WARN] Mehr Runden erkannt als angegeben: "
-                f"{round_no} > {total_rounds}",
-                file=sys.stderr,
-            )
+        return True
+
+
+
+
+
+
 
     def close_log():
         nonlocal log_f
@@ -323,6 +334,14 @@ def read_stream(
         if log_f is not None and (now_loop - last_frame_t) > idle_timeout_s:
             close_log()
             frame_no = 0
+
+            if round_no >= total_rounds:
+                if not quiet:
+                    print(
+                        f"[FERTIG] Letzte Runde abgeschlossen. Script wird beendet.",
+                        file=sys.stderr,
+                    )
+                return
 
         n = ser.in_waiting
         if n <= 0:
@@ -367,7 +386,8 @@ def read_stream(
                     continue
 
                 if log_f is None:
-                    open_new_log()
+                    if not open_new_log():
+                        return
                 assert log_f is not None
 
                 ts_ns = time.time_ns()
@@ -407,8 +427,11 @@ def read_stream(
                     continue
 
                 if log_f is None:
-                    open_new_log()
+                    if not open_new_log():
+                        return
                 assert log_f is not None
+
+
 
                 ts_ns = time.time_ns()
                 rec = CAPTURE_REC_STRUCT.pack(

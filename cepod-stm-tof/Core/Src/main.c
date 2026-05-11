@@ -392,8 +392,8 @@ int mood = 1;
 
 
           // 0° sofort auslösen (optional)
-          (void)sensor_min_poll((double)0, 0.0f);
-          tof_usb_send_pending_packets();
+          //(void)sensor_min_poll((double)0, 0.0f);
+          //tof_usb_send_pending_packets();
 
           // nächste Schwelle = erstes Grad
           const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;

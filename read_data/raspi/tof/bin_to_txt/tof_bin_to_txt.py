@@ -231,6 +231,7 @@ def convert_bin_to_txt(bin_path: Path, out_path: Path | None = None, strict: boo
         raise ValueError(f"Datei ist leer: {bin_path}")
 
     frame_count = 0
+    display_frame_no = 1
     sync_count = 0
     record_count = 0
 
@@ -268,8 +269,25 @@ def convert_bin_to_txt(bin_path: Path, out_path: Path | None = None, strict: boo
                             f"Fehler in Frame {frame_count} bei Datei {bin_path.name}: {e}"
                         ) from e
 
-                    txt_f.write(frame_to_text(f, frame_count, ts_ns))
+                    is_zero_frame = (
+                            f["angle_x100"] == 0
+                            and abs(f["angle_encoder_deg"]) < 1e-6
+                    )
+
+                    if is_zero_frame:
+                        txt_f.write(frame_to_text(f, 0, ts_ns))
+                    else:
+                        txt_f.write(frame_to_text(f, display_frame_no, ts_ns))
+                        display_frame_no += 1
+
                     continue
+
+
+
+
+
+
+
 
                 raise ValueError(
                     f"Unbekannter Record-Typ {rec_type} bei Record {record_count}"

@@ -381,7 +381,7 @@ def decode_payload(pkt: Packet) -> str:
         return f"decode_error={exc!s} raw={p.hex()}"
 
 
-def quiet_packet_text(pkt: Packet) -> Optional[str]:
+def quiet_packet_text(pkt: Packet, show_bat: bool = False) -> Optional[str]:
     """
     Reduzierte Ausgabe für -q.
 
@@ -418,6 +418,9 @@ def quiet_packet_text(pkt: Packet) -> Optional[str]:
 
     if h.pkt_type == USB_PKT_ERROR:
         return f"[ERROR] {decode_payload(pkt)}"
+
+    if show_bat and h.pkt_type == USB_PKT_BAT:
+        return f"[BAT] {decode_payload(pkt)}"
 
     return None
 
@@ -459,10 +462,29 @@ def parse_args() -> argparse.Namespace:
         help="Keine normale Paket-Ausgabe; nur Rotation-Nummer sowie Start/Ende-Infos",
     )
     ap.add_argument(
+        "-b",
+        "--bat",
+        action="store_true",
+        help="Bei aktivem -q zusätzlich BAT-Pakete ausgeben.",
+    )
+    ap.add_argument(
         "--flush-every",
         type=int,
         default=65536,
         help="Datei nach so vielen Rohbytes flushen",
+    )
+    ap.add_argument(
+        "-r",
+        "--rounds",
+        type=int,
+        default=None,
+        help="Geplante Anzahl der Runden. Wenn gesetzt, beendet sich das Script nach BAT END der letzten Runde.",
+    )
+    ap.add_argument(
+        "--stop-delay",
+        type=float,
+        default=1.0,
+        help="Wartezeit in Sekunden nach BAT END der letzten Runde, bevor das Script beendet wird.",
     )
     return ap.parse_args()
 
@@ -491,6 +513,8 @@ def main() -> int:
     pkt_count = 0
     last_seq: Optional[int] = None
     seq_gaps = 0
+    current_rotation: Optional[int] = None
+    stop_deadline: Optional[float] = None
 
     print(f"[INFO] Port: {args.port}")
     print(f"[INFO] Baud: {args.baud}")
@@ -508,6 +532,14 @@ def main() -> int:
     try:
         with ser, open(out_path, "wb", buffering=1024 * 1024) as fout:
             while True:
+                if stop_deadline is not None and time.monotonic() >= stop_deadline:
+                    fout.flush()
+                    print(
+                        f"[INFO] Letzte Runde abgeschlossen. "
+                        f"Beende nach {args.stop_delay:.1f} s Sicherheitswartezeit."
+                    )
+                    return 0
+
                 data = ser.read(args.chunk)
                 if not data:
                     continue
@@ -547,11 +579,40 @@ def main() -> int:
                     last_seq = seq
 
                     if args.quiet:
-                        quiet_line = quiet_packet_text(pkt)
+                        quiet_line = quiet_packet_text(pkt, show_bat=args.bat)
                         if quiet_line is not None:
                             print(quiet_line)
                     else:
                         print(f"{fmt_header(pkt)}  {decode_payload(pkt)}")
+
+
+                    # Aktuelle Rotationsnummer aus ROT_MARKER übernehmen
+                    if pkt.header.pkt_type == USB_PKT_ROT_MARKER:
+                        try:
+                            rotation_num, marker = unpack_exact(ROT_MARKER_STRUCT, pkt.payload)
+                            if marker == USB_ROT_MARKER_NUMBER:
+                                current_rotation = int(rotation_num)
+                        except Exception:
+                            pass
+
+                    # Nach BAT END der letzten gewünschten Runde automatisch beenden
+                    if (
+                            args.rounds is not None
+                            and current_rotation is not None
+                            and current_rotation >= args.rounds
+                            and pkt.header.pkt_type == USB_PKT_BAT
+                            and pkt.header.flags == USB_BAT_FLAG_END
+                    ):
+                        if stop_deadline is None:
+                            fout.flush()
+                            stop_deadline = time.monotonic() + args.stop_delay
+                            print(
+                                f"[INFO] BAT END nach Rotation {current_rotation}/{args.rounds} erkannt. "
+                                f"Beende in {args.stop_delay:.1f} s."
+                            )
+
+
+
 
     except KeyboardInterrupt:
         pass
