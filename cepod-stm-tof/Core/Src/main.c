@@ -336,11 +336,11 @@ int mood = 1;
     // letzter gelesener Counter
     static uint32_t last_cnt       = 0;
 
-
+// 1°, 2°, 3°, ..., 360°
 #define SCANS_PER_REV 360u
 
     static uint32_t next_counts = 0;   // nächste Count-Schwelle, bei der wir ein Frame wollen
-    static uint32_t scan_idx    = 0;   // 0..359 (ein Frame pro Grad)
+    static uint32_t scan_idx    = 0;   // Interner Index 0..359 fuer 1..360 Grad
     static uint32_t err_acc     = 0;   // Rest-Verteilung für 15/16 counts Schritte
 
 
@@ -384,9 +384,6 @@ int mood = 1;
           last_cnt       = now_cnt;
           acc_counts_abs = 0;
 
-          scan_idx    = 0;
-
-          err_acc     = 0;
 
           start_rang();
 
@@ -395,10 +392,13 @@ int mood = 1;
           //(void)sensor_min_poll((double)0, 0.0f);
           //tof_usb_send_pending_packets();
 
-          // nächste Schwelle = erstes Grad
+          // naechste Schwelle = erstes regulaeres Grad
           const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;
-          next_counts = base_step;   // statt 0
-          scan_idx = 1;              // weil 0° schon gemacht
+          const uint32_t rem_step  = CNT_PER_360 % SCANS_PER_REV;
+
+          next_counts = base_step;
+          scan_idx    = 0;           // scan_idx=0 entspricht spaeter 1°
+          err_acc     = rem_step;    // Restverteilung ab dem ersten Grad korrekt starten
 
 
 
@@ -447,12 +447,16 @@ int mood = 1;
         // Wenn wir viel zu schnell drehen und mehrere Grad “überspringen”:
         while (scan_idx < SCANS_PER_REV && (uint64_t)acc_counts_abs >= (uint64_t)next_counts) {
 
-          // genau 1 Frame pro Grad: 0..359
-          const uint16_t angle_x100 = (uint16_t)(scan_idx * 100u);
-          double angle_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+          // scan_idx=0 -> 1°
+          // scan_idx=1 -> 2°
+          // ...
+          // scan_idx=359 -> 360°
+          const uint16_t angle_x100 = (uint16_t)((scan_idx + 1u) * 100u);
+          double angle_encoder_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+
 
           // 1) Poll mit festem Gradstempel
-          bool got = sensor_min_poll((double)angle_x100, (float)angle_deg);
+          bool got = sensor_min_poll((double)angle_x100, (float)angle_encoder_deg);
 
           // Fertige Pakete sofort weiterschieben
           tof_usb_send_pending_packets();
