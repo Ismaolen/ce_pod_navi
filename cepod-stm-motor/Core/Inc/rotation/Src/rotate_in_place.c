@@ -530,7 +530,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
         // 1) sicherstellen: vorher wirklich keine Flanken
         encsim_reset_req = 1;
         // 3) Encoder-Sim sauber starten (ab jetzt darf ToF zählen)
-        tim15_encoder_sim_start_safe(50000u);
+        tim15_encoder_sim_start_safe(8000u);
 
         start_sig_send_sucseffully = true;
 
