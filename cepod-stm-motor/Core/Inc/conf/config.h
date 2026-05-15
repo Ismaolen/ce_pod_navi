@@ -46,13 +46,4 @@ extern PodCtrlState pod_ctrl;
 
 
 
-
-#define VBAT_UPDATE_MS      100u    // Batterie alle 100 ms aktualisieren
-#define VBAT_ALPHA          0.10f   // Glättung für Batteriespannung
-#define VBAT_SCALE_MIN      0.88f   // minimale PWM-Skalierung
-#define VBAT_SCALE_MAX      1.08f   // maximale PWM-Skalierung
-#define VBAT_NOMINAL_MV     18500u   // Spannungswert/Referenzspannung für saubere Regelung muss angepasst werden
-
-
-
 #endif //CEPOD_STM_MOTOR_CONFIG_H

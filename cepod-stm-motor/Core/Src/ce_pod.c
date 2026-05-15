@@ -72,29 +72,6 @@ static uint16_t crc16_ccitt(const uint8_t *data, uint16_t len)
 
 
 
-void ce_pod_set_battery_voltage_mv(uint16_t mv)
-{
-	if (mv == 0u) return; // ungültige Messung ignorieren
-
-	g_bat_mv = mv;		// aktuelle Batteriespannung speichern
-
-	float s = (float)VBAT_NOMINAL_MV / (float)mv; // Spannung auf Referenz normieren
-
-	if (s < VBAT_SCALE_MIN) s = VBAT_SCALE_MIN; // Skalierung nach unten begrenzen
-	if (s > VBAT_SCALE_MAX) s = VBAT_SCALE_MAX; // Skalierung nach oben begrenzen
-
-	g_bat_scale = s; // neuen Batterie-Faktor übernehmen
-}
-
-uint16_t ce_pod_get_battery_voltage_mv(void)
-{
-	return g_bat_mv;	 // letzte gemessene Batteriespannung
-}
-
-float ce_pod_get_battery_scale(void)
-{
-	return g_bat_scale;		// aktueller PWM-Korrekturfaktor
-}
 
 void timer6_start_free_running(void)
 {

@@ -85,8 +85,7 @@ void sync_pulse_ms_end(uint32_t ms)
 
 
 // Alle 5–20 ms aufrufen (nicht öfter nötig)
-#define ENC_SIM_PERIOD_MS    1u          // Aufrufperiode
-#define ENC_SIM_MIN_EDGES_HZ 1.0f         // Schweigeschwelle
+#define ENC_SIM_MIN_EDGES_HZ 0.1f         // Schweigeschwelle
 #define ENC_SIM_CLK_HZ       1000000.0f   // Timer-Grundtakt bei PSC=169 → 1 MHz
 
 
@@ -133,41 +132,33 @@ static inline void tim15_encoder_sim_start_safe(uint32_t arr)
   TIM15->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC2E);
 }
 
-static void encoder_ab_sim_update(uint32_t now_ms)
+static void encoder_ab_sim_update(uint32_t now_ms, uint32_t sim_prog_counts)
 {
+  static uint32_t last_ms        = 0;
+  static int32_t  last_prog_sim  = 0;
+  static uint32_t last_ARR       = 0;
+  static int32_t  dcnt_acc       = 0;
+  static uint32_t ms_acc         = 0;
 
-  static uint32_t last_ms     = 0;
-  static int32_t  last_cnt_m3 = 0;
-  static uint32_t last_ARR    = 0;
-  static int32_t  dcnt_acc = 0;
-  static uint32_t ms_acc   = 0;
-  // Nur alle ENC_SIM_PERIOD_MS arbeiten
-  // if ((now_ms - last_ms) < ENC_SIM_PERIOD_MS) return;
   if (encsim_reset_req) {
     encsim_reset_req = 0;
-    last_ms     = now_ms;
-    last_cnt_m3 = (int32_t)(*pod.m3->encoder);
-    last_ARR    = 0u;
-    dcnt_acc    = 0;
-    ms_acc      = 0;
+    last_ms        = now_ms;
+    last_prog_sim  = (int32_t)sim_prog_counts;
+    last_ARR       = 0u;
+    dcnt_acc       = 0;
+    ms_acc         = 0;
     return;
   }
-  uint32_t dt_ms = now_ms - last_ms;
 
+  uint32_t dt_ms = now_ms - last_ms;
   last_ms = now_ms;
 
-  if (dt_ms == 0) return;
+  if (dt_ms == 0u) return;
 
-  // 1) Motor3-Encoder abgreifen (TIM4)
-  const int32_t cnt  = (int32_t)(*pod.m3->encoder);   // == (int32_t)htim4.Instance->CNT
-  int32_t      dcnt = cnt - last_cnt_m3;
-  last_cnt_m3       = cnt;
+  int32_t dcnt = (int32_t)sim_prog_counts - last_prog_sim;
+  last_prog_sim = (int32_t)sim_prog_counts;
 
-
-
-
-
-  // counts über Fenster sammeln (ABS, Richtung egal)
+  // Fortschritt über Fenster sammeln
   dcnt_acc += (dcnt < 0) ? -dcnt : dcnt;
   ms_acc   += dt_ms;
 
@@ -182,38 +173,30 @@ static void encoder_ab_sim_update(uint32_t now_ms)
 
   float toggle_rate = cps_abs;
 
-
-  if (toggle_rate < 0.1f) {   // wirklich still
+  if (toggle_rate < ENC_SIM_MIN_EDGES_HZ) {
     if ((TIM15->CCER & (TIM_CCER_CC1E | TIM_CCER_CC2E)) != 0u) {
       TIM15->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
       last_ARR = 0u;
     }
     return;
   } else {
-    // genug Drehzahl → Ausgänge enable
     if ((TIM15->CCER & (TIM_CCER_CC1E | TIM_CCER_CC2E)) == 0u) {
       TIM15->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC2E);
     }
   }
 
-  // Upcount + OC-TOGGLE → Toggles/s ≈ ENC_SIM_CLK_HZ / (ARR+1)
-  // uint32_t ARR = (uint32_t)(ENC_SIM_CLK_HZ / toggle_rate) - 1u;
   uint32_t ARR = (uint32_t)(ENC_SIM_CLK_HZ / toggle_rate) - 1u;
   if (ARR < 1u) ARR = 1u;
 
-  // Nur updaten, wenn sich ARR merklich ändert (sonst flackert's ständig)
   if (last_ARR == 0u ||
       (ARR > (last_ARR + last_ARR / 50u)) ||
       (ARR + ARR / 50u < last_ARR))
   {
-    TIM15->ARR = ARR;
-
-    // Feste Phasenlage: A führt B um 90° (Richtung egal)
+    TIM15->ARR  = ARR;
     TIM15->CCR1 = 0u;
-    // 04_01_2026 TIM15->CCR2 = (ARR + 1u) / 2u;
-    TIM15->CCR2 = (ARR + 1u) / 4u; // 05_01_2026
+    TIM15->CCR2 = (ARR + 1u) / 4u;
 
-    TIM15->EGR  = TIM_EGR_UG;  // Register übernehmen
+    TIM15->EGR  = TIM_EGR_UG;
     last_ARR    = ARR;
   }
 }
@@ -500,10 +483,13 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   uint32_t last_bat_dbg_t = t_start;
 
   bool reached = false;
-  uint32_t t_reach_ms = 0;
   int32_t last_run_deg = -1;
   bool start_sig_send_sucseffully = false;
   bool sync_pulse_start = false;
+  uint32_t sim_prog_counts = 0;   // Fortschritt für die Encoder-Simulation
+  uint32_t last_encsim_t = 0;
+  bool stop_confirmed = false;
+
 
   for (;;)
     {
@@ -516,12 +502,11 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       uint32_t t_sync_start_ms = HAL_GetTick();
       last_f_t = t_sync_start_ms;
       last_ctrl_t = t_sync_start_ms;
+      last_encsim_t = t_sync_start_ms;
       continue;
     }
 
-    if ((t - last_f_t) >= (TOF_PERIOD_MS) ) {
-      if (!start_sig_send_sucseffully) {
-
+    if (!start_sig_send_sucseffully && (t - last_f_t) >= TOF_PERIOD_MS) {
         // Diese ist wichtig damit Tim15 zwischen Drehungen resetet wird,
         // sodass Tim15 nicht bei einem undefinierten Zustand anfängt
         // Flanken zu simulieren, was zu unvorhersehbaren
@@ -546,9 +531,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
         // So sieht man in den Tests direkt, mit welcher Spannung die Drehung begonnen hat
         //"[BAT] START bat=%lumV\r\n"
         rot_send_bat_start(bat_start_mv);
-      }
-
-      encoder_ab_sim_update(HAL_GetTick());
       last_f_t = t;
     }
 
@@ -581,9 +563,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       speed_ctrl_step(&motor1);
       speed_ctrl_step(&motor2);
       speed_ctrl_step(&motor3);
-      // encoder_ab_sim_update(HAL_GetTick());
-      // Quadratur-Simulation nachführen (TIM15)
-      // encoder_ab_sim_update(HAL_GetTick());
       last_ctrl_t = t;
     }
 
@@ -610,13 +589,12 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     // Average Fortschritt (robuster als nur ein Rad)
     const uint32_t prog = median3_u32(u1, u2, u3);
 
-    // ===== Look-Ahead/Toleranz wie Python =====
-    // physikalisch erwartete Zunahme bis zum nächsten steuernden Schritt (2*Compare pro Periode berücksichtigen
-    // ist hier nicht nötig, da wir in 'ω' denken): step_a = |ω| * dt
-    // const float    step_a_rad  = fabsf(omega) * dt_s * 1.2f; // *1.2 "look ahead"
-    const float    step_a_rad  = fabsf(omega) * dt_s * 0.6f; // *1.2 "look ahead"
-    const double   step_a_deg  = (double)step_a_rad * (180.0 / M_PI);
-    const uint32_t step_a_cnt  = (uint32_t)llround(step_a_deg * cnt_per_deg_d);
+    sim_prog_counts = prog;
+
+    if (start_sig_send_sucseffully && (t - last_encsim_t) >= TOF_PERIOD_MS) {
+      encoder_ab_sim_update(HAL_GetTick(), sim_prog_counts);
+      last_encsim_t = t;
+    }
 
     // const uint32_t tol_counts  = (step_a_cnt > min_tol_counts) ? step_a_cnt : min_tol_counts;
     const uint32_t tol_counts  = 1;
@@ -681,11 +659,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
     // Ziel erreicht? // Für die letzten Counts kein frühes REACH mehr
     if (prog >= target_counts) {
-      t_reach_ms = HAL_GetTick();
-      const uint32_t t_reach = HAL_GetTick();
       const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
-
-
       // "[ROT] REACH t=%lu prog=%lu (%.2fdeg) target=%lu tol=%lu (%.2fdeg)\r\n"
       rot_send_reach(motor_now_us(), prog, deg_prog, target_counts, tol_counts, cnt_per_360_m3);
 
@@ -740,14 +714,16 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
   for (;;) {
 
-    // PWM hart auf 0 (coast).
+    // PWM auf 0 setzen: Motoren elektrisch bremsen/halten
     set_motor_pwm(&motor1, 0);
     set_motor_pwm(&motor2, 0);
     set_motor_pwm(&motor3, 0);
     tim6_delay_ms(10);
 
-    // WICHTIG: TIM15-Sim auch im Auslauf weiter nachführen
-    encoder_ab_sim_update(HAL_GetTick());
+
+
+
+
 /*
     motor1.speed_ctrl = false;
     motor2.speed_ctrl = false;
@@ -780,6 +756,29 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     // robust: Median der 3 Encoder-Schritte
     const uint32_t dmed = median3_u32(a1, a2, a3);
 
+
+
+    const int16_t d1_total = (int16_t)(c1 - c10);
+    const int16_t d2_total = (int16_t)(c2 - c20);
+    const int16_t d3_total = (int16_t)(c3 - c30);
+
+    const int32_t p1_stop = (int32_t)dir_sign * (int32_t)d1_total;
+    const int32_t p2_stop = (int32_t)dir_sign * (int32_t)d2_total;
+    const int32_t p3_stop = (int32_t)dir_sign * (int32_t)d3_total;
+
+    const uint32_t u1_stop = (p1_stop > 0) ? (uint32_t)p1_stop : 0u;
+    const uint32_t u2_stop = (p2_stop > 0) ? (uint32_t)p2_stop : 0u;
+    const uint32_t u3_stop = (p3_stop > 0) ? (uint32_t)p3_stop : 0u;
+
+    sim_prog_counts = median3_u32(u1_stop, u2_stop, u3_stop);
+    const uint32_t now_stop = HAL_GetTick();
+    if ((now_stop - last_encsim_t) >= TOF_PERIOD_MS) {
+      encoder_ab_sim_update(HAL_GetTick(), sim_prog_counts);
+      last_encsim_t = now_stop;
+    }
+
+
+
     if (dmed > STOP_STILL_THRESH_CNT) {
       // nur selten loggen (z.B. alle 200ms)
       static uint32_t last_stop_dbg = 0;
@@ -803,6 +802,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
     if (sum >= need) {
       // wirklich still -> Erfolg
+      stop_confirmed = true;
       break;
     }
 
@@ -828,19 +828,44 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       break;
     }
   }
-  if (reached) {
-    const uint32_t t_flush0 = HAL_GetTick();
 
-    // nur kleine Nachlauf-Flush-Zeit für TIM15-Sim,
-    // jetzt aber bei bereits gestopptem Roboter
-    while ((HAL_GetTick() - t_flush0) < 200u) {
-      usb_tx_service();
-      encoder_ab_sim_update(HAL_GetTick());
-      tim6_delay_ms(1);
+  if (start_sig_send_sucseffully) {
+    if (reached && stop_confirmed) {
+      const uint32_t t_flush0 = HAL_GetTick();
+
+      while ((HAL_GetTick() - t_flush0) < 200u) {
+        usb_tx_service();
+
+        const uint32_t now_flush = HAL_GetTick();
+
+        if ((now_flush - last_encsim_t) >= TOF_PERIOD_MS) {
+          const uint16_t cf1 = get_encoder(pod.m1);
+          const uint16_t cf2 = get_encoder(pod.m2);
+          const uint16_t cf3 = get_encoder(pod.m3);
+
+          const int16_t df1 = (int16_t)(cf1 - c10);
+          const int16_t df2 = (int16_t)(cf2 - c20);
+          const int16_t df3 = (int16_t)(cf3 - c30);
+
+          const int32_t pf1 = (int32_t)dir_sign * (int32_t)df1;
+          const int32_t pf2 = (int32_t)dir_sign * (int32_t)df2;
+          const int32_t pf3 = (int32_t)dir_sign * (int32_t)df3;
+
+          const uint32_t uf1 = (pf1 > 0) ? (uint32_t)pf1 : 0u;
+          const uint32_t uf2 = (pf2 > 0) ? (uint32_t)pf2 : 0u;
+          const uint32_t uf3 = (pf3 > 0) ? (uint32_t)pf3 : 0u;
+
+          sim_prog_counts = median3_u32(uf1, uf2, uf3);
+          encoder_ab_sim_update(HAL_GetTick(), sim_prog_counts);
+          last_encsim_t = now_flush;
+        }
+
+        tim6_delay_ms(1);
+      }
     }
+
     sync_pulse_ms_end(1);
     tim15_encoder_sim_stop_clean();
-
   }
 
   // endgültig still / endgültig aus
