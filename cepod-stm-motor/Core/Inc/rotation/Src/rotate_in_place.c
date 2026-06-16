@@ -84,9 +84,6 @@ void sync_pulse_ms_end(uint32_t ms)
 
 
 
-// Alle 5–20 ms aufrufen (nicht öfter nötig)
-#define ENC_SIM_MIN_EDGES_HZ 0.1f         // Schweigeschwelle
-#define ENC_SIM_CLK_HZ       1000000.0f   // Timer-Grundtakt bei PSC=169 → 1 MHz
 
 
 
@@ -162,8 +159,10 @@ static void encoder_ab_sim_update(uint32_t now_ms, uint32_t sim_prog_counts)
   dcnt_acc += (dcnt < 0) ? -dcnt : dcnt;
   ms_acc   += dt_ms;
 
-  // erst alle 20ms oder 200ms neu berechnen?##TODO
-  if (ms_acc < 200u) {
+  /* Falls noch nicht genug Fortschrittsdaten
+   * für eine stabile Neuberechnung gesammelt werden, dann return.
+   */
+  if (ms_acc < ENC_SIM_UPDATE_WINDOW_MS) {
     return;
   }
 

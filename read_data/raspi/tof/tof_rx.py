@@ -66,6 +66,7 @@ import time
 from pathlib import Path
 
 import serial
+OUTPUT_DIR = Path("/home/ismai/Desktop/Tests/sync_tests/tof/bin")
 
 # =========================
 # STM-TOF payload
@@ -303,7 +304,7 @@ def read_stream(
         frame_no = 0
 
         ts = time.strftime("%Y_%m_%d__%H_%M")
-        filename = Path(
+        filename = OUTPUT_DIR / Path(
             f"scan_{ts}_round_{round_no:0{round_digits}d}_of_{total_rounds}.bin"
         )
 

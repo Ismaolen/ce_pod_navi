@@ -431,7 +431,7 @@ def quiet_packet_text(pkt: Packet, show_bat: bool = False) -> Optional[str]:
 
 def default_outfile() -> Path:
     ts = dt.datetime.now().strftime("%Y_%m_%d__%H_%M")
-    return Path(f"/home/ismai/tmp/test/motor/motor_{ts}.bin")
+    return Path(f"/home/ismai/Desktop/Tests/sync_tests/motor/bin/motor_{ts}.bin")
 
 
 def parse_args() -> argparse.Namespace:

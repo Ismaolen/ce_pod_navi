@@ -44,6 +44,13 @@ extern PodCtrlState pod_ctrl;
 #define ROT_FINE_MARGIN_CNT   20u    // ab target-20 Counts in die Feinphase
 #define ROT_FINE_RATE_DEG_S   2.0f   // langsame Endphase
 
+// Alle 5–20 ms aufrufen (nicht öfter nötig)
+#define ENC_SIM_MIN_EDGES_HZ 0.1f         // Schweigeschwelle
+#define ENC_SIM_CLK_HZ       1000000.0f   // Timer-Grundtakt bei PSC=169 → 1 MHz
 
+/// Zeitfenster für die Nachführung der Encoder-Simulation.
+/// Innerhalb dieses Fensters werden die realen Encoderfortschritte gesammelt.
+/// Erst danach wird daraus die neue simulierte Encoder-Rate für TIM15 berechnet.
+#define ENC_SIM_UPDATE_WINDOW_MS 200u
 
 #endif //CEPOD_STM_MOTOR_CONFIG_H
