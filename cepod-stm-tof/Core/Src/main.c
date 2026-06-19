@@ -322,8 +322,8 @@ int main(void)
 int mood = 1;
   if (mood == 1) {
     // Encoder-Konfiguration
-//#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
-// #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
+    //#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
+    // #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
 #define CNT_PER_360  5689u   // Encoder-Counts pro 360°
 
 
@@ -336,8 +336,13 @@ int mood = 1;
     // letzter gelesener Counter
     static uint32_t last_cnt       = 0;
 
-// 1°, 2°, 3°, ..., 360°
+    // 1°, 2°, 3°, ..., 360°
 #define SCANS_PER_REV 360u
+/*
+* Begrenztes Abschlussfenster nur für das letzte 360°-Frame.
+* Der Wert deckt ungefähr eine VL53L5CX-Periode bei 15 Hz ab.
+*/
+#define TOF_END_360_RETRY_MS 80u
 
     static uint32_t next_counts = 0;   // nächste Count-Schwelle, bei der wir ein Frame wollen
     static uint32_t scan_idx    = 0;   // Interner Index 0..359 fuer 1..360 Grad
@@ -359,6 +364,9 @@ int mood = 1;
     // bool measuring = false;
     bool first     = true;
     bool is_end = false;
+    /* Sync-Ende wurde erkannt, aber die ToF-Verarbeitung soll
+       in dieser Schleifenrunde noch sauber abgeschlossen werden. */
+    bool end_requested = false;
 
     while (1) {
       // USB-Ring regelmäßig leeren, damit fertige Pakete herausgeschoben werden
@@ -406,16 +414,25 @@ int mood = 1;
           // printf("[ENC] SYNC START -> MEASURING\r\n");
           is_end = false;
 
+          /* Altes End-Anforderungsflag sicher zurücksetzen. */
+          end_requested = false;
+
 
         } else {
           DEBUG_timing = 0;
-          // ENDE der Messung
-          measuring = false;
-          double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
-          // printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
-          is_end = true;
-          stop_rang();
+
+          /* Sync-Ende nur vormerken.
+             Wichtig: measuring bleibt hier noch true, damit die letzte
+             Encoder-Differenz und offene Winkelschwellen noch verarbeitet werden. */
+          end_requested = true;
         }
+      }
+
+      /* Wenn in dieser Schleifenrunde das Sync-Ende erkannt wurde,
+      den Encoderstand nochmals lesen, damit die letzten Counts
+      nicht mit einem älteren now_cnt abgeschnitten werden. */
+      if (end_requested) {
+        now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
       }
 
       // Δ (wrap-sicher, TIM2 = 32-bit)
@@ -478,7 +495,73 @@ int mood = 1;
             break;
           }
 
+
         }
+      }
+
+      /* Erst jetzt das Messende wirklich ausführen.
+         Bis hierhin wurden die letzten Encoder-Counts übernommen und
+         offene Winkelschwellen noch einmal regulär verarbeitet. */
+      if (end_requested) {
+
+        /* Maßnahme B:
+           Nur am Messende und nur für das letzte reguläre 360°-Frame
+           wird ein begrenzter Abschlussversuch erlaubt.
+
+           Bedingungen:
+           - scan_idx == 359  -> das nächste offene Frame ist 360°
+           - acc_counts_abs >= next_counts -> 360°-Schwelle ist bereits erreicht
+           - end_requested == true -> nur beim Messende
+           - kein Retry für andere Winkel
+           - keine Endlosschleife durch Zeitbegrenzung */
+        if ((scan_idx == (SCANS_PER_REV - 1u)) &&
+            ((uint64_t)acc_counts_abs >= (uint64_t)next_counts)) {
+
+          const uint32_t t_retry0 = HAL_GetTick();
+          bool got_360_at_end = false;
+
+          while ((HAL_GetTick() - t_retry0) < TOF_END_360_RETRY_MS) {
+
+            const uint16_t angle_x100 = 36000u;
+            double angle_encoder_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+
+            got_360_at_end = sensor_min_poll((double)angle_x100, (float)angle_encoder_deg);
+
+            /* Falls ein Frame erzeugt wurde, sofort in den USB-Ring weiterreichen. */
+            tof_usb_send_pending_packets();
+            usb_tx_service();
+
+            if (got_360_at_end) {
+              const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;
+              const uint32_t rem_step  = CNT_PER_360 % SCANS_PER_REV;
+
+              /* 360°-Frame wurde erfolgreich erzeugt.
+                 scan_idx wird wie in der normalen Winkelschleife weitergeschaltet. */
+              scan_idx++;
+              next_counts += base_step;
+
+              err_acc += rem_step;
+              if (err_acc >= SCANS_PER_REV) {
+                next_counts += 1u;
+                err_acc -= SCANS_PER_REV;
+              }
+
+              break;
+            }
+          }
+        }
+
+        /* Eventuell erzeugte ToF-Pakete vor dem Stop noch in den USB-Ring schieben. */
+        tof_usb_send_pending_packets();
+
+        /* USB-Ring noch einmal bedienen, bevor die Messung beendet wird. */
+        usb_tx_service();
+
+        measuring = false;
+        is_end = true;
+        end_requested = false;
+
+        stop_rang();
       }
 
 
