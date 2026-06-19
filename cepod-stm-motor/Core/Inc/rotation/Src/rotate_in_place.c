@@ -832,7 +832,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     if (reached && stop_confirmed) {
       const uint32_t t_flush0 = HAL_GetTick();
 
-      while ((HAL_GetTick() - t_flush0) < 200u) {
+      while ((HAL_GetTick() - t_flush0) < ROT_END_FLUSH_MS) {
         usb_tx_service();
 
         const uint32_t now_flush = HAL_GetTick();

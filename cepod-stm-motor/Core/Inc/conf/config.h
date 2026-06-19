@@ -53,4 +53,9 @@ extern PodCtrlState pod_ctrl;
 /// Erst danach wird daraus die neue simulierte Encoder-Rate für TIM15 berechnet.
 #define ENC_SIM_UPDATE_WINDOW_MS 200u
 
+/* Endphase nach bestätigtem Stillstand:
+ * Zeit, in der die Encoder-Simulation vor dem Sync-Ende weiterläuft.
+ */
+#define ROT_END_FLUSH_MS      300u
+
 #endif //CEPOD_STM_MOTOR_CONFIG_H
