@@ -53,6 +53,25 @@ extern PodCtrlState pod_ctrl;
 /// Erst danach wird daraus die neue simulierte Encoder-Rate für TIM15 berechnet.
 #define ENC_SIM_UPDATE_WINDOW_MS 200u
 
+
+
+
+
+/* Geschwindigkeit der gezielten Endkorrektur.
+   CH2 erzeugt pro vollständigem ToF-Count eine steigende Flanke.
+   Bei 200 Counts/s dauern maximal 16 Korrektur-Counts höchstens 80 ms. */
+#define ENC_SIM_END_CATCHUP_TOF_CPS     200u
+
+/* Nur kleine bekannte Simulationsrückstände korrigieren. */
+#define ENC_SIM_END_MAX_CATCHUP_COUNTS  16u
+
+
+
+
+
+
+
+
 /* Endphase nach bestätigtem Stillstand:
  * Zeit, in der die Encoder-Simulation vor dem Sync-Ende weiterläuft.
  */

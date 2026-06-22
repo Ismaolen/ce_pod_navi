@@ -15,7 +15,8 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
                                          const uint32_t cnt_per_360_m3,
                                          int8_t  dir_sign);
 
-
+/* Wird bei einer tatsächlichen TIM15-CH2-Vergleichsflanke aufgerufen. */
+void encoder_ab_sim_on_tim15_ch2_irq(void);
 
 
 

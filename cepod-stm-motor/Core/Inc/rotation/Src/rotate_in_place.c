@@ -85,6 +85,17 @@ void sync_pulse_ms_end(uint32_t ms)
 
 
 
+/* Anzahl der tatsächlich an PA3/TIM15_CH2 ausgegebenen steigenden Flanken.
+   Eine solche Flanke entspricht bei der ToF-TIM2-Konfiguration genau
+   einem ToF-Encoder-Count. */
+static volatile uint32_t encsim_emitted_counts = 0u;
+
+/* Zielwert, bei dem die gezielte Endkorrektur stoppt. */
+static volatile uint32_t encsim_stop_at_counts = 0u;
+
+/* Status der laufenden Flankenzählung und der Endkorrektur. */
+static volatile bool encsim_counting_active = false;
+static volatile bool encsim_stop_at_target  = false;
 
 
 
@@ -94,6 +105,13 @@ static volatile uint8_t encsim_reset_req = 0;
 
 static inline void tim15_encoder_sim_stop_clean(void)
 {
+  /* Keine weiteren CH2-Compare-Ereignisse auswerten. */
+  TIM15->DIER &= ~TIM_DIER_CC2IE;
+  TIM15->SR   &= ~TIM_SR_CC2IF;
+
+  encsim_counting_active = false;
+  encsim_stop_at_target  = false;
+
   // Outputs aus
   TIM15->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
 
@@ -121,12 +139,156 @@ static inline void tim15_encoder_sim_start_safe(uint32_t arr)
   // Toggle Mode wieder setzen
   TIM15->CCMR1 = (TIM15->CCMR1 & ~((7u<<4) | (7u<<12))) | (3u<<4) | (3u<<12);
 
-  TIM15->CNT = 0;
-  TIM15->SR  = 0;
-  TIM15->EGR = TIM_EGR_UG;
 
-  TIM15->CR1 |= TIM_CR1_CEN;
+
+
+
+  /* Während der Initialisierung dürfen keine CH2-Ereignisse gezählt werden. */
+  TIM15->DIER &= ~TIM_DIER_CC2IE;
+
+  TIM15->CNT = 0u;
+  TIM15->SR  = 0u;
+  TIM15->EGR = TIM_EGR_UG;
+  TIM15->SR  = 0u;
+
+  /* Neue Rotation: Ausgangszustand und echte Flankenzählung zurücksetzen. */
+  encsim_emitted_counts = 0u;
+  encsim_stop_at_counts = 0u;
+  encsim_stop_at_target = false;
+  encsim_counting_active = true;
+
+
+  /* Erst ab jetzt werden reale CH2-Compare-Flanken gezählt. */
   TIM15->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC2E);
+  TIM15->DIER |= TIM_DIER_CC2IE;
+  TIM15->CR1  |= TIM_CR1_CEN;
+}
+
+
+
+/* Startet nach bestätigtem Motorstillstand eine genau definierte
+   Restcount-Korrektur. Der TIM15-Ausgang wird dafür auf einen bekannten
+   Low-Zustand gesetzt und erzeugt anschließend exakt die fehlenden
+   steigenden CH2-Flanken. */
+static bool tim15_encoder_sim_start_end_catchup(uint32_t target_counts)
+{
+  const uint32_t primask = __get_PRIMASK();
+  __disable_irq();
+
+  const uint32_t emitted_counts = encsim_emitted_counts;
+
+  if (emitted_counts >= target_counts) {
+    if (primask == 0u) {
+      __enable_irq();
+    }
+    return false;
+  }
+
+  /* Eine steigende CH2-Flanke entspricht einem ToF-Encoder-Count.
+     Da CH2 im Toggle-Modus pro Timerperiode nur einmal umschaltet,
+     werden für 200 steigende Flanken/s 400 Toggle-Ereignisse/s benötigt. */
+  const uint32_t ch2_toggle_hz =
+      2u * ENC_SIM_END_CATCHUP_TOF_CPS;
+
+  uint32_t arr =
+      (uint32_t)(ENC_SIM_CLK_HZ / (float)ch2_toggle_hz) - 1u;
+
+  if (arr < 1u) {
+    arr = 1u;
+  }
+
+  /* Alte geschwindigkeitsbasierte Simulation sicher anhalten. */
+  TIM15->DIER &= ~TIM_DIER_CC2IE;
+  TIM15->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
+  TIM15->CR1  &= ~TIM_CR1_CEN;
+
+  /* CH1 und CH2 sicher auf Low setzen.
+     Ein eventuell entstehender Low-Wechsel erzeugt keinen zusätzlichen
+     ToF-Count, weil die ToF-Seite nur steigende CH2-Flanken zählt. */
+  TIM15->CCMR1 =
+      (TIM15->CCMR1 & ~((7u << 4) | (7u << 12))) |
+      (4u << 4) |
+      (4u << 12);
+
+  TIM15->ARR  = arr;
+  TIM15->CCR1 = 0u;
+  TIM15->CCR2 = (arr + 1u) / 4u;
+
+  TIM15->CNT = 0u;
+  TIM15->SR  = 0u;
+  TIM15->EGR = TIM_EGR_UG;
+  TIM15->SR  = 0u;
+
+  /* Ab jetzt startet CH2 definiert bei Low.
+     Die erste CC2-Flanke ist daher eine steigende Flanke und zählt
+     exakt als erster nachgesendeter ToF-Encoder-Count. */
+  TIM15->CCMR1 =
+      (TIM15->CCMR1 & ~((7u << 4) | (7u << 12))) |
+      (3u << 4) |
+      (3u << 12);
+
+
+  encsim_stop_at_counts = target_counts;
+  encsim_stop_at_target = true;
+  encsim_counting_active = true;
+
+  TIM15->BDTR |= TIM_BDTR_MOE;
+  TIM15->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC2E);
+  TIM15->SR   &= ~TIM_SR_CC2IF;
+  TIM15->DIER |= TIM_DIER_CC2IE;
+  TIM15->CR1  |= TIM_CR1_CEN;
+
+  if (primask == 0u) {
+    __enable_irq();
+  }
+
+  return true;
+}
+
+/* Wird nach jedem TIM15-CH2-Compare-Ereignis aufgerufen.
+   Gezählt wird nur dann, wenn PA3 nach dem Compare-Ereignis tatsächlich
+   High ist. Das entspricht einer real ausgegebenen steigenden CH2-Flanke,
+   welche auf der ToF-Seite einen Encoder-Count auslöst. */
+void encoder_ab_sim_on_tim15_ch2_irq(void)
+{
+  if (!encsim_counting_active) {
+    return;
+  }
+
+  /* Ohne aktivierten CH2-Ausgang gibt es keine Encoderflanke. */
+  if ((TIM15->CCER & TIM_CCER_CC2E) == 0u) {
+    return;
+  }
+
+  /* PA3 ist TIM15_CH2. Nach dem Compare-Ereignis wird der tatsächliche
+     Pegel des ausgegebenen Signals gelesen. Nur Low -> High zählt. */
+  const bool ch2_is_high = ((GPIOA->IDR & GPIO_PIN_3) != 0u);
+
+  if (!ch2_is_high) {
+    return;
+  }
+
+  /* Eine tatsächlich ausgegebene steigende CH2-Flanke wurde erkannt. */
+  encsim_emitted_counts++;
+
+  /* Die gezielte Endkorrektur endet exakt beim Zielcount.
+     Danach werden keine zusätzlichen Encoderimpulse erzeugt. */
+  if (encsim_stop_at_target &&
+      (encsim_emitted_counts >= encsim_stop_at_counts)) {
+
+    TIM15->DIER &= ~TIM_DIER_CC2IE;
+    TIM15->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
+    TIM15->CR1  &= ~TIM_CR1_CEN;
+
+    /* Ausgang sicher auf Low setzen. */
+    TIM15->CCMR1 =
+        (TIM15->CCMR1 & ~((7u << 4) | (7u << 12))) |
+        (4u << 4) |
+        (4u << 12);
+
+    encsim_counting_active = false;
+    encsim_stop_at_target  = false;
+      }
 }
 
 static void encoder_ab_sim_update(uint32_t now_ms, uint32_t sim_prog_counts)
@@ -830,14 +992,43 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
   if (start_sig_send_sucseffully) {
     if (reached && stop_confirmed) {
+
+      /* Der Motor hat das Ziel real erreicht. Jetzt prüfen wir, ob TIM15
+         weniger Encoder-Schritte an die ToF-Seite übertragen hat als für
+         die vollständige 360°-Rotation erforderlich sind. */
+      const uint32_t emitted_counts = encsim_emitted_counts;
+
+      const uint32_t missing_sim_counts =
+          (emitted_counts < target_counts)
+              ? (target_counts - emitted_counts)
+              : 0u;
+
+      /* Nur kleine bekannte Simulationsrückstände korrigieren.
+         Die bisher beobachteten Restfehler von 1 bis 11 Counts liegen
+         vollständig innerhalb dieser Grenze. */
+      const bool end_catchup_started =
+          (missing_sim_counts > 0u) &&
+          (missing_sim_counts <= ENC_SIM_END_MAX_CATCHUP_COUNTS) &&
+          tim15_encoder_sim_start_end_catchup(target_counts);
+
       const uint32_t t_flush0 = HAL_GetTick();
 
       while ((HAL_GetTick() - t_flush0) < ROT_END_FLUSH_MS) {
-        usb_tx_service();
 
+        usb_tx_service();
+        /* Die gezielte Restcount-Korrektur ist abgeschlossen.
+           Keine zusätzliche Wartezeit: End-Flush sofort verlassen,
+           danach Sync-Ende senden. */
+        if (end_catchup_started && !encsim_stop_at_target) {
+          break;
+        }
         const uint32_t now_flush = HAL_GetTick();
 
-        if ((now_flush - last_encsim_t) >= TOF_PERIOD_MS) {
+        /* Während einer gezielten Restcount-Korrektur darf die normale
+           geschwindigkeitsbasierte Simulation die feste Korrekturrate
+           nicht überschreiben. */
+        if (!end_catchup_started &&
+            ((now_flush - last_encsim_t) >= TOF_PERIOD_MS)) {
           const uint16_t cf1 = get_encoder(pod.m1);
           const uint16_t cf2 = get_encoder(pod.m2);
           const uint16_t cf3 = get_encoder(pod.m3);

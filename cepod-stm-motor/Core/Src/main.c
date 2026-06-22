@@ -88,6 +88,16 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     tim6_overflow_count++;
   }
 }
+
+/* Wird von HAL bei einem echten Compare-Ereignis aufgerufen.
+   Nur TIM15-Kanal 2 erzeugt die für die ToF-Seite relevante CH2-Flanke. */
+void HAL_TIM_OC_DelayElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  if ((htim->Instance == TIM15) &&
+      (htim->Channel == HAL_TIM_ACTIVE_CHANNEL_2)) {
+    encoder_ab_sim_on_tim15_ch2_irq();
+      }
+}
 /* USER CODE END 0 */
 
 /**

@@ -211,6 +211,36 @@ static void tof_send_sync_start(uint32_t tof_sync_start_us)
   );
 }
 
+
+
+
+
+static void tof_send_end_diag(uint32_t scan_idx,
+                              uint64_t acc_counts_abs_u64,
+                              uint32_t next_counts,
+                              uint8_t retry_condition,
+                              uint8_t retry_success,
+                              uint8_t retry_timeout)
+{
+  const UsbTofEndDiagPayload diag = {
+    .t_end_us        = __HAL_TIM_GET_COUNTER(&htim5),
+    .scan_idx        = scan_idx,
+    .acc_counts_abs  = acc_counts_abs_u64,
+    .next_counts     = next_counts,
+    .retry_condition = retry_condition,
+    .retry_success   = retry_success,
+    .retry_timeout   = retry_timeout,
+    .reserved        = 0u
+  };
+
+  (void)usb_send_packet(
+      USB_PKT_TOF_END_DIAG,
+      USB_PKT_FLAG_NONE,
+      &diag,
+      (uint16_t)sizeof(diag)
+  );
+}
+
 bool tof_usb_preinit(void)
 {
 
@@ -338,6 +368,21 @@ int mood = 1;
 
     // 1°, 2°, 3°, ..., 360°
 #define SCANS_PER_REV 360u
+
+/* Endtoleranz nur für das letzte reguläre 360°-Frame:
+   360° werden bei CNT_PER_360 = 5689 Counts erreicht.
+   Pro Grad gilt: 5689 / 360 ≈ 15,8 Counts/°.
+
+   Mit einer Toleranz von 8 Counts wird der letzte begrenzte
+   Sensorabfrageversuch bereits ab 5689 - 8 = 5681 Counts zugelassen,
+   also bei 5681 bis 5689 Counts. Dies entspricht maximal
+   (8 / 5689) * 360 ≈ 0,51° vor der regulären 360°-Schwelle.
+
+   Ein 360°-Frame wird weiterhin nur erzeugt, wenn der ToF-Sensor
+   dabei tatsächlich ein gültiges Messframe liefert.
+*/
+#define TOF_END_360_TOL_COUNTS 9u
+
 /*
 * Begrenztes Abschlussfenster nur für das letzte 360°-Frame.
 * Der Wert deckt ungefähr eine VL53L5CX-Periode bei 15 Hz ab.
@@ -499,70 +544,115 @@ int mood = 1;
         }
       }
 
-      /* Erst jetzt das Messende wirklich ausführen.
-         Bis hierhin wurden die letzten Encoder-Counts übernommen und
-         offene Winkelschwellen noch einmal regulär verarbeitet. */
-      if (end_requested) {
 
-        /* Maßnahme B:
-           Nur am Messende und nur für das letzte reguläre 360°-Frame
-           wird ein begrenzter Abschlussversuch erlaubt.
 
-           Bedingungen:
-           - scan_idx == 359  -> das nächste offene Frame ist 360°
-           - acc_counts_abs >= next_counts -> 360°-Schwelle ist bereits erreicht
-           - end_requested == true -> nur beim Messende
-           - kein Retry für andere Winkel
-           - keine Endlosschleife durch Zeitbegrenzung */
-        if ((scan_idx == (SCANS_PER_REV - 1u)) &&
-            ((uint64_t)acc_counts_abs >= (uint64_t)next_counts)) {
+        /* Erst jetzt das Messende wirklich ausführen.
+           Bis hierhin wurden die letzten Encoder-Counts übernommen und
+           offene Winkelschwellen noch einmal regulär verarbeitet. */
+        if (end_requested) {
 
-          const uint32_t t_retry0 = HAL_GetTick();
-          bool got_360_at_end = false;
+          /* Diagnosewerte vor Maßnahme B sichern.
+             Dadurch beschreibt scan_idx den Zustand vor dem Abschluss-Retry. */
+          const uint32_t diag_scan_idx = scan_idx;
+          const uint64_t diag_acc_counts_abs =
+              (acc_counts_abs > 0) ? (uint64_t)acc_counts_abs : 0u;
+          const uint32_t diag_next_counts = next_counts;
 
-          while ((HAL_GetTick() - t_retry0) < TOF_END_360_RETRY_MS) {
+          uint8_t diag_retry_condition = 0u;
+          uint8_t diag_retry_success   = 0u;
+          uint8_t diag_retry_timeout   = 0u;
 
-            const uint16_t angle_x100 = 36000u;
-            double angle_encoder_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
 
-            got_360_at_end = sensor_min_poll((double)angle_x100, (float)angle_encoder_deg);
 
-            /* Falls ein Frame erzeugt wurde, sofort in den USB-Ring weiterreichen. */
-            tof_usb_send_pending_packets();
-            usb_tx_service();
+          /* Endtoleranz für das letzte reguläre 360°-Frame:
+             Der Abschlussversuch darf nur gestartet werden, wenn das nächste
+             noch offene Frame 360° ist. Die zugehörige Countschwelle darf
+             entweder bereits erreicht sein oder höchstens um die festgelegte
+             Endtoleranz unterschritten werden.
 
-            if (got_360_at_end) {
-              const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;
-              const uint32_t rem_step  = CNT_PER_360 % SCANS_PER_REV;
+             Bei bereits erreichter oder überschrittener Schwelle beträgt die
+             Differenz null. Dadurch bleibt der bisherige exakte Fall erhalten. */
+          const uint64_t end_missing_counts =
+              (diag_acc_counts_abs < (uint64_t)diag_next_counts)
+                  ? ((uint64_t)diag_next_counts - diag_acc_counts_abs)
+                  : 0u;
 
-              /* 360°-Frame wurde erfolgreich erzeugt.
-                 scan_idx wird wie in der normalen Winkelschleife weitergeschaltet. */
-              scan_idx++;
-              next_counts += base_step;
+          diag_retry_condition =
+              ((diag_scan_idx == (SCANS_PER_REV - 1u)) &&
+               (end_missing_counts <= (uint64_t)TOF_END_360_TOL_COUNTS))
+                  ? 1u
+                  : 0u;
 
-              err_acc += rem_step;
-              if (err_acc >= SCANS_PER_REV) {
-                next_counts += 1u;
-                err_acc -= SCANS_PER_REV;
+
+
+          if (diag_retry_condition != 0u) {
+
+            const uint32_t t_retry0 = HAL_GetTick();
+            bool got_360_at_end = false;
+
+            while ((HAL_GetTick() - t_retry0) < TOF_END_360_RETRY_MS) {
+
+              const uint16_t angle_x100 = 36000u;
+              double angle_encoder_deg =
+                  (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+
+              got_360_at_end =
+                  sensor_min_poll((double)angle_x100, (float)angle_encoder_deg);
+
+              /* Falls ein Frame erzeugt wurde, sofort in den USB-Ring weiterreichen. */
+              tof_usb_send_pending_packets();
+              usb_tx_service();
+
+              if (got_360_at_end) {
+                const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;
+                const uint32_t rem_step  = CNT_PER_360 % SCANS_PER_REV;
+
+                diag_retry_success = 1u;
+
+                /* 360°-Frame wurde erfolgreich erzeugt.
+                   scan_idx wird wie in der normalen Winkelschleife weitergeschaltet. */
+                scan_idx++;
+                next_counts += base_step;
+
+                err_acc += rem_step;
+                if (err_acc >= SCANS_PER_REV) {
+                  next_counts += 1u;
+                  err_acc -= SCANS_PER_REV;
+                }
+
+                break;
               }
+            }
 
-              break;
+            if (diag_retry_success == 0u) {
+              diag_retry_timeout = 1u;
             }
           }
+
+          /* Eventuell erzeugte ToF-Pakete vor dem Stop noch in den USB-Ring schieben. */
+          tof_usb_send_pending_packets();
+
+          /* Diagnose als eigenes USB-Paket senden.
+             Der Python-Empfänger schreibt dieses Paket in eine separate .diag.csv
+             und nicht in die reguläre .bin-Datei. */
+          tof_send_end_diag(
+              diag_scan_idx,
+              diag_acc_counts_abs,
+              diag_next_counts,
+              diag_retry_condition,
+              diag_retry_success,
+              diag_retry_timeout
+          );
+
+          /* USB-Ring noch einmal bedienen, bevor die Messung beendet wird. */
+          usb_tx_service();
+
+          measuring = false;
+          is_end = true;
+          end_requested = false;
+
+          stop_rang();
         }
-
-        /* Eventuell erzeugte ToF-Pakete vor dem Stop noch in den USB-Ring schieben. */
-        tof_usb_send_pending_packets();
-
-        /* USB-Ring noch einmal bedienen, bevor die Messung beendet wird. */
-        usb_tx_service();
-
-        measuring = false;
-        is_end = true;
-        end_requested = false;
-
-        stop_rang();
-      }
 
 
     }
