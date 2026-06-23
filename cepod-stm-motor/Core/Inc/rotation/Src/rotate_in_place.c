@@ -85,17 +85,8 @@ void sync_pulse_ms_end(uint32_t ms)
 
 
 
-/* Anzahl der tatsächlich an PA3/TIM15_CH2 ausgegebenen steigenden Flanken.
-   Eine solche Flanke entspricht bei der ToF-TIM2-Konfiguration genau
-   einem ToF-Encoder-Count. */
-static volatile uint32_t encsim_emitted_counts = 0u;
 
-/* Zielwert, bei dem die gezielte Endkorrektur stoppt. */
-static volatile uint32_t encsim_stop_at_counts = 0u;
 
-/* Status der laufenden Flankenzählung und der Endkorrektur. */
-static volatile bool encsim_counting_active = false;
-static volatile bool encsim_stop_at_target  = false;
 
 
 static volatile uint8_t encsim_reset_req = 0;
@@ -103,13 +94,6 @@ static volatile uint8_t encsim_reset_req = 0;
 
 static inline void tim15_encoder_sim_stop_clean(void)
 {
-  /* Keine weiteren CH2-Compare-Ereignisse auswerten. */
-  TIM15->DIER &= ~TIM_DIER_CC2IE;
-  TIM15->SR   &= ~TIM_SR_CC2IF;
-
-  encsim_counting_active = false;
-  encsim_stop_at_target  = false;
-
   // Outputs aus
   TIM15->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
 
@@ -131,12 +115,45 @@ static inline void tim15_encoder_sim_start_safe(uint32_t arr)
   tim15_encoder_sim_stop_clean();
 
   /*
-   * ARR und CCR werden während der normalen Rotation nur noch
-   * am nächsten TIM15-Update übernommen. Dadurch bleibt die
-   * CH1-/CH2-Phasenlage erhalten.
-   */
+  * Preload für Perioden- und Compare-Werte aktivieren:
+  *
+  * ARR enthält den Auto-Reload-Wert und bestimmt in dieser
+  * Timerkonfiguration die Periodendauer.
+  *
+  * CCR1 und CCR2 enthalten die Compare-Werte für CH1 und CH2.
+  * Im Toggle-Modus wird der jeweilige Ausgang umgeschaltet,
+  * wenn TIM15->CNT den zugehörigen CCR-Wert erreicht.
+  *
+  * Mit ARPE sowie OC1PE und OC2PE werden neue ARR-, CCR1- und
+  * CCR2-Werte zunächst in Preload-Registern gespeichert.
+  * Sie werden erst bei einem Update-Ereignis in die aktiven
+  * Timerregister übernommen.
+  */
   TIM15->CR1 |= TIM_CR1_ARPE;
 
+  /*
+   * CH1 und CH2 im Output-Compare-Toggle-Modus konfigurieren.
+   *
+   * Laut TIM15_CCMR1 liegen die unteren drei Bits des Modusfelds:
+   *
+   * - OC1M[2:0] auf den Registerbits [6:4]
+   * - OC2M[2:0] auf den Registerbits [14:12]
+   *
+   * 7u entspricht binär 0b111. Durch die Verschiebungen
+   * (7u << 4) und (7u << 12) werden diese jeweils drei Bits
+   * maskiert und vor dem Setzen gelöscht.
+   *
+   * 3u entspricht binär 0b011. Damit setzen:
+   *
+   * - (3u << 4)  die unteren OC1M-Bits auf 0b011,
+   * - (3u << 12) die unteren OC2M-Bits auf 0b011.
+   *
+   * Zusammen mit dem nicht gesetzten erweiterten Modusbit OCxM[3]
+   * entspricht der vollständige Moduswert 0b0011 = Toggle.
+   *
+   * TIM_CCMR1_OC1PE und TIM_CCMR1_OC2PE aktivieren das Preload
+   * der Compare-Werte CCR1 beziehungsweise CCR2.
+   */
   TIM15->CCMR1 =
       (TIM15->CCMR1 & ~((7u << 4) | (7u << 12))) |
       (3u << 4) |
@@ -148,155 +165,12 @@ static inline void tim15_encoder_sim_start_safe(uint32_t arr)
   TIM15->CCR1 = 0u;
   TIM15->CCR2 = (arr + 1u) / 4u;
 
-
-
-
-
-  /* Während der Initialisierung dürfen keine CH2-Ereignisse gezählt werden. */
-  TIM15->DIER &= ~TIM_DIER_CC2IE;
-
-  TIM15->CNT = 0u;
-  TIM15->SR  = 0u;
+  TIM15->CNT = 0;
+  TIM15->SR  = 0;
   TIM15->EGR = TIM_EGR_UG;
-  TIM15->SR  = 0u;
 
-  /* Neue Rotation: Ausgangszustand und echte Flankenzählung zurücksetzen. */
-  encsim_emitted_counts = 0u;
-  encsim_stop_at_counts = 0u;
-  encsim_stop_at_target = false;
-  encsim_counting_active = true;
-
-
-  /* Erst ab jetzt werden reale CH2-Compare-Flanken gezählt. */
+  TIM15->CR1 |= TIM_CR1_CEN;
   TIM15->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC2E);
-  TIM15->DIER |= TIM_DIER_CC2IE;
-  TIM15->CR1  |= TIM_CR1_CEN;
-}
-
-
-
-/* Startet nach REACH parallel zur motorseitigen Stillstandsprüfung
-   eine begrenzte virtuelle Encoder-Endkorrektur.
-   Der TIM15-Ausgang wird dafür auf einen bekannten Low-Zustand
-   gesetzt und erzeugt anschließend exakt die fehlenden
-   steigenden CH2-Flanken. */
-static bool tim15_encoder_sim_start_end_catchup(uint32_t target_counts)
-{
-  const uint32_t primask = __get_PRIMASK();
-  __disable_irq();
-
-  const uint32_t emitted_counts = encsim_emitted_counts;
-
-  if (emitted_counts >= target_counts) {
-    if (primask == 0u) {
-      __enable_irq();
-    }
-    return false;
-  }
-
-
-
-
-  /*
-   * Schnelle Endkorrektur:
-   * Die noch fehlenden Counts werden nacheinander mit einer festen,
-   * deutlich höheren Frequenz übertragen. Kein 200-ms-Spread.
-   */
-  const uint32_t ch2_toggle_hz =
-      2u * ENC_SIM_END_CATCHUP_TOF_CPS;
-
-  uint32_t arr =
-      (uint32_t)(ENC_SIM_CLK_HZ / (float)ch2_toggle_hz) - 1u;
-
-  if (arr < 1u) {
-    arr = 1u;
-  }
-  /* Alte geschwindigkeitsbasierte Simulation sicher anhalten. */
-  TIM15->DIER &= ~TIM_DIER_CC2IE;
-  TIM15->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
-  TIM15->CR1  &= ~TIM_CR1_CEN;
-
-  /* CH1 und CH2 sicher auf Low setzen.
-     Ein eventuell entstehender Low-Wechsel erzeugt keinen zusätzlichen
-     ToF-Count, weil die ToF-Seite nur steigende CH2-Flanken zählt. */
-  TIM15->CCMR1 =
-      (TIM15->CCMR1 & ~((7u << 4) | (7u << 12))) |
-      (4u << 4) |
-      (4u << 12);
-
-  TIM15->ARR  = arr;
-  TIM15->CCR1 = 0u;
-  TIM15->CCR2 = (arr + 1u) / 4u;
-
-  TIM15->CNT = 0u;
-  TIM15->SR  = 0u;
-  TIM15->EGR = TIM_EGR_UG;
-  TIM15->SR  = 0u;
-
-  /* Ab jetzt startet CH2 definiert bei Low.
-     Die erste CC2-Flanke ist daher eine steigende Flanke und zählt
-     exakt als erster nachgesendeter ToF-Encoder-Count. */
-  TIM15->CCMR1 =
-      (TIM15->CCMR1 & ~((7u << 4) | (7u << 12))) |
-      (3u << 4) |
-      (3u << 12);
-
-
-  encsim_stop_at_counts = target_counts;
-  encsim_stop_at_target = true;
-  encsim_counting_active = true;
-
-  TIM15->BDTR |= TIM_BDTR_MOE;
-  TIM15->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC2E);
-  TIM15->SR   &= ~TIM_SR_CC2IF;
-  TIM15->DIER |= TIM_DIER_CC2IE;
-  TIM15->CR1  |= TIM_CR1_CEN;
-
-  if (primask == 0u) {
-    __enable_irq();
-  }
-
-  return true;
-}
-
-/* Wird nach jedem TIM15-CH2-Compare-Ereignis aufgerufen.
-   Gezählt wird nur dann, wenn PA3 nach dem Compare-Ereignis tatsächlich
-   High ist. Das entspricht einer real ausgegebenen steigenden CH2-Flanke,
-   welche auf der ToF-Seite einen Encoder-Count auslöst. */
-void encoder_ab_sim_on_tim15_ch2_irq(void)
-{
-  if (!encsim_counting_active) {
-    return;
-  }
-
-  /* Ohne aktivierten CH2-Ausgang wurde keine ToF-relevante Umschaltung erzeugt. */
-  if ((TIM15->CCER & TIM_CCER_CC2E) == 0u) {
-    return;
-  }
-
-  /*
-   * Jeder TIM15-CH2-Compare erzeugt eine CH2-Umschaltung.
-   * In der aktuellen ToF-Timerkonfiguration entspricht jede dieser
-   * Umschaltungen einem ToF-Encoder-Count.
-   */
-  encsim_emitted_counts++;
-
-  /* Endkorrektur beim exakt vorgegebenen Zielcount beenden. */
-  if (encsim_stop_at_target &&
-      (encsim_emitted_counts >= encsim_stop_at_counts)) {
-
-    TIM15->DIER &= ~TIM_DIER_CC2IE;
-    TIM15->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
-    TIM15->CR1  &= ~TIM_CR1_CEN;
-
-    TIM15->CCMR1 =
-        (TIM15->CCMR1 & ~((7u << 4) | (7u << 12))) |
-        (4u << 4) |
-        (4u << 12);
-
-    encsim_counting_active = false;
-    encsim_stop_at_target  = false;
-      }
 }
 
 static void encoder_ab_sim_update(uint32_t now_ms, uint32_t sim_prog_counts)
@@ -362,18 +236,21 @@ static void encoder_ab_sim_update(uint32_t now_ms, uint32_t sim_prog_counts)
       (ARR + ARR / 50u < last_ARR))
   {
     /*
-     * Wegen ARPE und OCxPE werden ARR und CCR erst beim nächsten
-     * natürlichen Timer-Update übernommen. Kein künstliches UG:
-     * Die laufende Quadraturphase bleibt dadurch unverändert.
-     */
+    * Neue Geschwindigkeit übernehmen:
+    *
+    * ARPE sowie OC1PE und OC2PE aktivieren Preload-Register für ARR,
+    * CCR1 und CCR2. Neue Werte werden dadurch zunächst gespeichert
+    * und erst beim nächsten regulären Update-Ereignis wirksam.
+    *
+    * Es wird kein UG gesetzt. Dadurch wird während der laufenden
+    * Timerperiode kein software-erzwungenes Update-Ereignis ausgelöst.
+    */
     TIM15->ARR  = ARR;
     TIM15->CCR1 = 0u;
     TIM15->CCR2 = (ARR + 1u) / 4u;
 
     last_ARR = ARR;
   }
-
-
 }
 
 
@@ -570,7 +447,6 @@ static inline uint32_t uabs32(int32_t v) { return (uint32_t)((v < 0) ? -v : v); 
 
 // kleine Hilfsfunktion: absoluter Wert für int32
 
-
 static inline uint32_t median3_u32(uint32_t a, uint32_t b, uint32_t c)
 {
   if (a > b) { uint32_t t=a; a=b; b=t; }
@@ -578,9 +454,6 @@ static inline uint32_t median3_u32(uint32_t a, uint32_t b, uint32_t c)
   if (a > b) { uint32_t t=a; a=b; b=t; }
   return b;
 }
-
-
-
 
 static Millivolt MeasureBatteryVoltageAvg(uint8_t n)
 {
@@ -594,23 +467,6 @@ static Millivolt MeasureBatteryVoltageAvg(uint8_t n)
   return (Millivolt)(sum / n);
 }
 
-/*
- * Wandelt einen Winkel in Tausendstelgrad in Counts um.
- * Rundung auf den nächstliegenden vollständigen Count.
- */
-static inline uint32_t counts_for_angle_x1000(
-    uint32_t cnt_per_360,
-    uint32_t angle_deg_x1000)
-{
-  const uint64_t numerator =
-      (uint64_t)cnt_per_360 * (uint64_t)angle_deg_x1000;
-
-  uint32_t counts =
-      (uint32_t)((numerator + 180000u) / 360000u);
-
-  return (counts == 0u) ? 1u : counts;
-}
-
 void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
                                          const uint32_t cnt_per_360_m3,
                                          int8_t  dir_sign)   // +1 / -1
@@ -620,32 +476,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   // 1) Ziel in Counts (double für exakte Rundung)
   const double target_counts_d = ((double)cnt_per_360_m3) * ((double)deg / 360.0);
   const uint32_t target_counts = (uint32_t)llround(target_counts_d);
-
-  /*
- * Dynamisch aus cnt_per_360_m3 berechnet.
- * Bei 5689 Counts pro Umdrehung:
- * max = 16 Counts, guard = 6 Counts.
- */
-  const uint32_t end_max_catchup_counts =
-      counts_for_angle_x1000(
-          cnt_per_360_m3,
-          ENC_SIM_END_MAX_CATCHUP_DEG_X1000
-      );
-
-  const uint32_t end_guard_counts =
-      counts_for_angle_x1000(
-          cnt_per_360_m3,
-          ENC_SIM_END_GUARD_DEG_X1000
-      );
-
-  /* Die Endkorrektur gilt ausschließlich für vollständige 360°-Drehungen.
-   Vier zusätzliche Counts stellen sicher, dass die reguläre 360°-Schwelle
-   auf der ToF-Seite sicher überschritten wird. */
-  const bool is_full_turn =
-      (target_counts == cnt_per_360_m3);
-
-  uint32_t end_catchup_target_counts =
-      target_counts + end_guard_counts;
 
   // 2) sehr langsame Winkelgeschwindigkeit in rad/s
   const float omega = (rate_deg_s * (float)M_PI) / 180.0f;
@@ -712,12 +542,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   uint32_t last_encsim_t = 0;
   bool stop_confirmed = false;
 
-  /* Wird nach REACH gestartet und läuft parallel zur Stillstandsprüfung. */
-  bool end_catchup_started = false;
-  uint32_t end_catchup_emitted_counts = 0u;
-  uint32_t end_catchup_needed_counts  = 0u;
-
-  bool end_catchup_allowed = false;
 
   for (;;)
     {
@@ -890,7 +714,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
       const double deg_prog = (double)prog * 360.0 / (double)cnt_per_360_m3;
       // "[ROT] REACH t=%lu prog=%lu (%.2fdeg) target=%lu tol=%lu (%.2fdeg)\r\n"
       rot_send_reach(motor_now_us(), prog, deg_prog, target_counts, tol_counts, cnt_per_360_m3);
-      usb_tx_service();
+
       reached = true;
       break;
     }
@@ -926,38 +750,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   motor2.cur_speed = 0;
   motor3.cur_speed = 0;
 
-  /* Direkt nach REACH wird nur die virtuelle Encoder-Endkorrektur gestartet.
-     Die reale Motorstillstandsprüfung läuft danach weiter. */
-  if (reached && is_full_turn) {
-    end_catchup_emitted_counts = encsim_emitted_counts;
-
-    /*
-     * Fehlende Counts bis 5689 auffüllen und danach immer vier
-     * zusätzliche Counts übertragen.
-     */
-    const uint32_t catchup_base_counts =
-        (end_catchup_emitted_counts >= target_counts)
-            ? end_catchup_emitted_counts
-            : target_counts;
-
-    end_catchup_target_counts =
-        catchup_base_counts + end_guard_counts;
-
-    end_catchup_needed_counts =
-        end_catchup_target_counts - end_catchup_emitted_counts;
-
-    end_catchup_allowed =
-        (end_catchup_needed_counts > 0u) &&
-        (end_catchup_needed_counts <= end_max_catchup_counts);
-
-    if (end_catchup_allowed) {
-      end_catchup_started =
-          tim15_encoder_sim_start_end_catchup(
-              end_catchup_target_counts
-          );
-
-    }
-  }
 
   uint8_t  win[STOP_WIN_SIZE] = {0};
   uint8_t  win_pos = 0;
@@ -1032,16 +824,10 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
     sim_prog_counts = median3_u32(u1_stop, u2_stop, u3_stop);
     const uint32_t now_stop = HAL_GetTick();
-    /*
-     * Während der gezielten Endkorrektur darf die normale
-     * geschwindigkeitsbasierte Simulation TIM15 nicht überschreiben.
-     */
-    if (!end_catchup_started &&
-        ((now_stop - last_encsim_t) >= TOF_PERIOD_MS)) {
-
+    if ((now_stop - last_encsim_t) >= TOF_PERIOD_MS) {
       encoder_ab_sim_update(HAL_GetTick(), sim_prog_counts);
       last_encsim_t = now_stop;
-        }
+    }
 
 
 
@@ -1095,37 +881,43 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     }
   }
 
-
-    if (start_sig_send_sucseffully) {
+  if (start_sig_send_sucseffully) {
     if (reached && stop_confirmed) {
+      const uint32_t t_flush0 = HAL_GetTick();
 
-      if (end_catchup_started) {
-        /* Die Korrektur begann bereits direkt nach REACH parallel zum
-           Stopvorgang. Nur falls sie beim bestätigten Stillstand noch
-           aktiv ist, wird kurz auf den letzten Count gewartet. */
-        const uint32_t t_wait0 = HAL_GetTick();
+      while ((HAL_GetTick() - t_flush0) < ROT_END_FLUSH_MS) {
+        usb_tx_service();
 
-        while (encsim_stop_at_target &&
-               ((HAL_GetTick() - t_wait0) <
-                ENC_SIM_END_CATCHUP_TIMEOUT_MS)) {
-          usb_tx_service();
-          tim6_delay_ms(1);
+        const uint32_t now_flush = HAL_GetTick();
+
+        if ((now_flush - last_encsim_t) >= TOF_PERIOD_MS) {
+          const uint16_t cf1 = get_encoder(pod.m1);
+          const uint16_t cf2 = get_encoder(pod.m2);
+          const uint16_t cf3 = get_encoder(pod.m3);
+
+          const int16_t df1 = (int16_t)(cf1 - c10);
+          const int16_t df2 = (int16_t)(cf2 - c20);
+          const int16_t df3 = (int16_t)(cf3 - c30);
+
+          const int32_t pf1 = (int32_t)dir_sign * (int32_t)df1;
+          const int32_t pf2 = (int32_t)dir_sign * (int32_t)df2;
+          const int32_t pf3 = (int32_t)dir_sign * (int32_t)df3;
+
+          const uint32_t uf1 = (pf1 > 0) ? (uint32_t)pf1 : 0u;
+          const uint32_t uf2 = (pf2 > 0) ? (uint32_t)pf2 : 0u;
+          const uint32_t uf3 = (pf3 > 0) ? (uint32_t)pf3 : 0u;
+
+          sim_prog_counts = median3_u32(uf1, uf2, uf3);
+          encoder_ab_sim_update(HAL_GetTick(), sim_prog_counts);
+          last_encsim_t = now_flush;
         }
 
-        /*
-        * Die schnelle Endkorrektur ist abgeschlossen.
-        * Danach folgt Sync-Ende ohne zusätzlichen Nachlauf.
-         */
-
+        tim6_delay_ms(1);
       }
     }
 
-    /* Sync-Ende erst nach:
-       - bestätigtem Motorstillstand und
-       - abgeschlossener Encoder-Endkorrektur. */
-
-      sync_pulse_ms_end(1);
-      tim15_encoder_sim_stop_clean();
+    sync_pulse_ms_end(1);
+    tim15_encoder_sim_stop_clean();
   }
 
   // endgültig still / endgültig aus
@@ -1172,18 +964,8 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   // "[BAT] END start=%lumV last=%lumV min=%lumV max=%lumV\r\n"
   rot_send_bat_end(bat_start_mv, bat_last_mv, bat_min_mv, bat_max_mv);
 
-  /*
- * Wichtig für die letzte Rotation:
- * ROT_END und BAT_END liegen zunächst nur in der USB-Sendewarteschlange.
- * Bei der letzten Runde folgt kein weiterer Regelzyklus, der sie leert.
- */
-  const uint32_t tx_flush_t0 = HAL_GetTick();
 
-  while ((HAL_GetTick() - tx_flush_t0) < 50u) {
-    usb_tx_service();
-    tim6_delay_ms(1u);
-  }
-
+  // Neu: 03.03.2026, für mehrere Drehungen
   // --- Hard Idle nach jeder Drehung: verhindert Zappeln zwischen Runs ---
   disable_speed_ctrl(&motor1);
   disable_speed_ctrl(&motor2);
@@ -1199,8 +981,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   *(motor1.in1_ccr) = *(motor1.in2_ccr) = 0;
   *(motor2.in1_ccr) = *(motor2.in2_ccr) = 0;
   *(motor3.in1_ccr) = *(motor3.in2_ccr) = 0;
-
-
 
 }
 

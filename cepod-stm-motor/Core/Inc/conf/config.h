@@ -53,28 +53,9 @@ extern PodCtrlState pod_ctrl;
 /// Erst danach wird daraus die neue simulierte Encoder-Rate für TIM15 berechnet.
 #define ENC_SIM_UPDATE_WINDOW_MS 200u
 
-
-
-
-
-
-/*
- * Endkorrektur als Winkelanteil, nicht als feste Counts.
- * X1000 bedeutet: 1000 = 1,000 Grad.
+/* Endphase nach bestätigtem Stillstand:
+ * Zeit, in der die Encoder-Simulation vor dem Sync-Ende weiterläuft.
  */
-#define ENC_SIM_END_MAX_CATCHUP_DEG_X1000  1000u  /* 1,0° */
-#define ENC_SIM_END_GUARD_DEG_X1000         400u  /* 0,4° */
-
-
-
-/* Geschwindigkeit der schnellen Endkorrektur. */
-#define ENC_SIM_END_CATCHUP_TOF_CPS  200u
-
-/* Nur Sicherheitswartezeit, falls die schnelle Korrektur beim Stillstand
-   ausnahmsweise noch nicht fertig ist. */
-#define ENC_SIM_END_CATCHUP_TIMEOUT_MS  120u
-
-
-
+#define ROT_END_FLUSH_MS      300u
 
 #endif //CEPOD_STM_MOTOR_CONFIG_H

@@ -88,16 +88,6 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     tim6_overflow_count++;
   }
 }
-
-/* Wird von HAL bei einem echten Compare-Ereignis aufgerufen.
-   Nur TIM15-Kanal 2 erzeugt die für die ToF-Seite relevante CH2-Flanke. */
-void HAL_TIM_OC_DelayElapsedCallback(TIM_HandleTypeDef *htim)
-{
-  if ((htim->Instance == TIM15) &&
-      (htim->Channel == HAL_TIM_ACTIVE_CHANNEL_2)) {
-    encoder_ab_sim_on_tim15_ch2_irq();
-      }
-}
 /* USER CODE END 0 */
 
 /**
@@ -211,8 +201,6 @@ int main(void)
     usb_tx_service();
     usb_tx_service();
     rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
-    usb_tx_service();
-    usb_tx_service();
     tim6_delay_ms(4000);
  }
   // ab hier läuft die normale Hauptschleife (steht jetzt)
