@@ -94,7 +94,6 @@ FRAME_SIZE = TOF_FRAME_STRUCT.size  # 140 Byte
 USB_PROTO_MAGIC = 0xA55A
 USB_PKT_TOF_FRAME = 0x01
 USB_PKT_TOF_SYNC_START = 0x02
-USB_PKT_TOF_END_DIAG = 0x03
 
 USB_HDR_FMT = "<HBBHH"
 USB_HDR_STRUCT = struct.Struct(USB_HDR_FMT)
@@ -104,21 +103,6 @@ USB_HDR_SIZE = USB_HDR_STRUCT.size
 
 SYNC_START_STRUCT = struct.Struct("<I")
 SYNC_START_SIZE = SYNC_START_STRUCT.size
-
-
-# UsbTofEndDiagPayload:
-# uint32_t t_end_us
-# uint32_t scan_idx
-# uint64_t acc_counts_abs
-# uint32_t next_counts
-# uint8_t retry_condition
-# uint8_t retry_success
-# uint8_t retry_timeout
-# uint8_t reserved
-END_DIAG_STRUCT = struct.Struct("<IIQIBBBB")
-END_DIAG_SIZE = END_DIAG_STRUCT.size
-
-
 
 # Neues .bin-Record-Format:
 # Q = RasPi-Zeitstempel in Nanosekunden
@@ -165,16 +149,11 @@ def plausible_usb_header_from_buffer(buf: bytearray):
     if pkt_type == USB_PKT_TOF_FRAME:
         if payload_len != FRAME_SIZE:
             return None
-
     elif pkt_type == USB_PKT_TOF_SYNC_START:
         if payload_len != SYNC_START_SIZE:
             return None
-    elif pkt_type == USB_PKT_TOF_END_DIAG:
-        if payload_len != END_DIAG_SIZE:
-            return None
     else:
         return None
-
 
     return magic, pkt_type, flags, payload_len, seq
 
@@ -230,49 +209,6 @@ def usb_packet_to_sync_start(packet_bytes: bytes) -> dict:
         "seq": seq,
         "flags": flags,
     }
-
-
-def usb_packet_to_end_diag(packet_bytes: bytes) -> dict:
-    if len(packet_bytes) < USB_HDR_SIZE:
-        raise ValueError("USB-Paket zu kurz")
-
-    magic, pkt_type, flags, payload_len, seq = USB_HDR_STRUCT.unpack_from(packet_bytes, 0)
-
-    if magic != USB_PROTO_MAGIC:
-        raise ValueError(f"Ungueltige Magic: 0x{magic:04X}")
-    if pkt_type != USB_PKT_TOF_END_DIAG:
-        raise ValueError(f"Ungueltiger End-Diag Packet-Typ: 0x{pkt_type:02X}")
-    if payload_len != END_DIAG_SIZE:
-        raise ValueError(f"Ungueltige End-Diag Payload-Laenge: {payload_len}")
-
-    start = USB_HDR_SIZE
-    end = start + payload_len
-    if len(packet_bytes) < end:
-        raise ValueError("End-Diag Paket unvollstaendig")
-
-    (
-        t_end_us,
-        scan_idx,
-        acc_counts_abs,
-        next_counts,
-        retry_condition,
-        retry_success,
-        retry_timeout,
-        reserved,
-    ) = END_DIAG_STRUCT.unpack_from(packet_bytes, start)
-
-    return {
-        "t_end_us": t_end_us,
-        "scan_idx": scan_idx,
-        "acc_counts_abs": acc_counts_abs,
-        "next_counts": next_counts,
-        "retry_condition": retry_condition,
-        "retry_success": retry_success,
-        "retry_timeout": retry_timeout,
-        "seq": seq,
-        "flags": flags,
-    }
-
 
 def parse_frame_min(frame_bytes: bytes) -> dict:
     if len(frame_bytes) != FRAME_SIZE:
@@ -336,12 +272,12 @@ def print_frame_live(f: dict, fps: float | None, frame_no: int):
 
 
 def read_stream(
-        ser: serial.Serial,
-        total_rounds: int,
-        live_every: int = 10,
-        idle_timeout_s: float = 3.5,
-        flush_every: int = 200,
-        quiet: bool = False,
+    ser: serial.Serial,
+    total_rounds: int,
+    live_every: int = 10,
+    idle_timeout_s: float = 3.5,
+    flush_every: int = 200,
+    quiet: bool = False,
 ):
     buf = bytearray()
     last_frame_t = time.monotonic()
@@ -349,13 +285,12 @@ def read_stream(
     frame_no = 0
 
     log_f = None
-    diag_f = None
     frames_in_log = 0
     round_no = 0
     round_digits = max(2, len(str(total_rounds)))
 
     def open_new_log():
-        nonlocal log_f, diag_f, frames_in_log, round_no, frame_no
+        nonlocal log_f, frames_in_log, round_no, frame_no
 
         if round_no >= total_rounds:
             if not quiet:
@@ -374,12 +309,6 @@ def read_stream(
         )
 
         log_f = open(filename, "wb", buffering=1024 * 1024)
-        diag_filename = filename.with_suffix(".diag.csv")
-        diag_f = open(diag_filename, "w", buffering=1)
-        diag_f.write(
-            "raspi_timestamp_ns,t_end_us,seq,scan_idx,acc_counts_abs,next_counts,"
-            "retry_condition,retry_success,retry_timeout\n"
-        )
         frames_in_log = 0
 
         print(f"[RUNDE] {round_no}/{total_rounds}", file=sys.stderr)
@@ -393,21 +322,13 @@ def read_stream(
 
 
     def close_log():
-        nonlocal log_f, diag_f
-
+        nonlocal log_f
         if log_f is not None:
             log_f.flush()
             log_f.close()
+            if not quiet:
+                print("[LOG] Messpause – Datei geschlossen.", file=sys.stderr)
             log_f = None
-
-        if diag_f is not None:
-            diag_f.flush()
-            diag_f.close()
-            diag_f = None
-
-        if not quiet:
-            print("[LOG] Messpause – Datei geschlossen.", file=sys.stderr)
-
 
     while True:
         now_loop = time.monotonic()
@@ -493,60 +414,6 @@ def read_stream(
                     )
 
                 continue
-
-
-
-            # =========================
-            # TOF END-DIAG separat speichern
-            # =========================
-            if pkt_type == USB_PKT_TOF_END_DIAG:
-                try:
-                    diag = usb_packet_to_end_diag(packet_bytes)
-                except ValueError as e:
-                    if not quiet:
-                        print(f"[WARN] End-Diag-Paket verworfen: {e}", file=sys.stderr)
-                    continue
-
-                if log_f is None:
-                    if not open_new_log():
-                        return
-
-                assert diag_f is not None
-
-                ts_ns = time.time_ns()
-
-                diag_f.write(
-                    f"{ts_ns},"
-                    f"{diag['t_end_us']},"
-                    f"{diag['seq']},"
-                    f"{diag['scan_idx']},"
-                    f"{diag['acc_counts_abs']},"
-                    f"{diag['next_counts']},"
-                    f"{diag['retry_condition']},"
-                    f"{diag['retry_success']},"
-                    f"{diag['retry_timeout']}\n"
-                )
-                diag_f.flush()
-
-                last_frame_t = time.monotonic()
-
-                if not quiet:
-                    print(
-                        "[TOF] END_DIAG "
-                        f"scan_idx={diag['scan_idx']} "
-                        f"acc={diag['acc_counts_abs']} "
-                        f"next={diag['next_counts']} "
-                        f"cond={diag['retry_condition']} "
-                        f"success={diag['retry_success']} "
-                        f"timeout={diag['retry_timeout']} "
-                        f"seq={diag['seq']}",
-                        file=sys.stderr,
-                    )
-
-                continue
-
-
-
 
 
             # =========================

@@ -38,10 +38,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* Diagnose des tatsächlichen TIM2-Zählerstands beim Sync-Ende. */
-#define TOF_END_TIM2_DIAG_PRINTF             0u
-#define TOF_END_TIM2_DIAG_REPEAT_COUNT       8u
-#define TOF_END_TIM2_DIAG_REPEAT_DELAY_MS  100u
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -214,36 +211,6 @@ static void tof_send_sync_start(uint32_t tof_sync_start_us)
   );
 }
 
-
-
-
-
-static void tof_send_end_diag(uint32_t scan_idx,
-                              uint64_t acc_counts_abs_u64,
-                              uint32_t next_counts,
-                              uint8_t retry_condition,
-                              uint8_t retry_success,
-                              uint8_t retry_timeout)
-{
-  const UsbTofEndDiagPayload diag = {
-    .t_end_us        = __HAL_TIM_GET_COUNTER(&htim5),
-    .scan_idx        = scan_idx,
-    .acc_counts_abs  = acc_counts_abs_u64,
-    .next_counts     = next_counts,
-    .retry_condition = retry_condition,
-    .retry_success   = retry_success,
-    .retry_timeout   = retry_timeout,
-    .reserved        = 0u
-  };
-
-  (void)usb_send_packet(
-      USB_PKT_TOF_END_DIAG,
-      USB_PKT_FLAG_NONE,
-      &diag,
-      (uint16_t)sizeof(diag)
-  );
-}
-
 bool tof_usb_preinit(void)
 {
 
@@ -355,8 +322,8 @@ int main(void)
 int mood = 1;
   if (mood == 1) {
     // Encoder-Konfiguration
-    //#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
-    // #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
+//#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
+// #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
 #define CNT_PER_360  5689u   // Encoder-Counts pro 360°
 
 
@@ -369,28 +336,8 @@ int mood = 1;
     // letzter gelesener Counter
     static uint32_t last_cnt       = 0;
 
-    // 1°, 2°, 3°, ..., 360°
+// 1°, 2°, 3°, ..., 360°
 #define SCANS_PER_REV 360u
-
-/* Endtoleranz nur für das letzte reguläre 360°-Frame:
-   360° werden bei CNT_PER_360 = 5689 Counts erreicht.
-   Pro Grad gilt: 5689 / 360 ≈ 15,8 Counts/°.
-
-   Mit einer Toleranz von 8 Counts wird der letzte begrenzte
-   Sensorabfrageversuch bereits ab 5689 - 8 = 5681 Counts zugelassen,
-   also bei 5681 bis 5689 Counts. Dies entspricht maximal
-   (8 / 5689) * 360 ≈ 0,51° vor der regulären 360°-Schwelle.
-
-   Ein 360°-Frame wird weiterhin nur erzeugt, wenn der ToF-Sensor
-   dabei tatsächlich ein gültiges Messframe liefert.
-*/
-#define TOF_END_360_TOL_COUNTS 9u
-
-/*
-* Begrenztes Abschlussfenster nur für das letzte 360°-Frame.
-* Der Wert deckt ungefähr eine VL53L5CX-Periode bei 15 Hz ab.
-*/
-#define TOF_END_360_RETRY_MS 80u
 
     static uint32_t next_counts = 0;   // nächste Count-Schwelle, bei der wir ein Frame wollen
     static uint32_t scan_idx    = 0;   // Interner Index 0..359 fuer 1..360 Grad
@@ -412,9 +359,6 @@ int mood = 1;
     // bool measuring = false;
     bool first     = true;
     bool is_end = false;
-    /* Sync-Ende wurde erkannt, aber die ToF-Verarbeitung soll
-       in dieser Schleifenrunde noch sauber abgeschlossen werden. */
-    bool end_requested = false;
 
     while (1) {
       // USB-Ring regelmäßig leeren, damit fertige Pakete herausgeschoben werden
@@ -439,7 +383,6 @@ int mood = 1;
           cnt_zero       = now_cnt;
           last_cnt       = now_cnt;
           acc_counts_abs = 0;
-          acc_counts = 0;
 
 
           start_rang();
@@ -463,25 +406,16 @@ int mood = 1;
           // printf("[ENC] SYNC START -> MEASURING\r\n");
           is_end = false;
 
-          /* Altes End-Anforderungsflag sicher zurücksetzen. */
-          end_requested = false;
-
 
         } else {
           DEBUG_timing = 0;
-
-          /* Sync-Ende nur vormerken.
-             Wichtig: measuring bleibt hier noch true, damit die letzte
-             Encoder-Differenz und offene Winkelschwellen noch verarbeitet werden. */
-          end_requested = true;
+          // ENDE der Messung
+          measuring = false;
+          double final_deg = (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
+          // printf("[ENC] SYNC END -> IDLE  (deg_abs=%.2f°)\r\n", final_deg);
+          is_end = true;
+          stop_rang();
         }
-      }
-
-      /* Wenn in dieser Schleifenrunde das Sync-Ende erkannt wurde,
-      den Encoderstand nochmals lesen, damit die letzten Counts
-      nicht mit einem älteren now_cnt abgeschnitten werden. */
-      if (end_requested) {
-        now_cnt = __HAL_TIM_GET_COUNTER(&htim2);
       }
 
       // Δ (wrap-sicher, TIM2 = 32-bit)
@@ -544,205 +478,8 @@ int mood = 1;
             break;
           }
 
-
         }
       }
-
-
-
-        /* Erst jetzt das Messende wirklich ausführen.
-           Bis hierhin wurden die letzten Encoder-Counts übernommen und
-           offene Winkelschwellen noch einmal regulär verarbeitet. */
-        if (end_requested) {
-
-          /* Diagnosewerte vor Maßnahme B sichern.
-             Dadurch beschreibt scan_idx den Zustand vor dem Abschluss-Retry. */
-          const uint32_t diag_scan_idx = scan_idx;
-          const uint64_t diag_acc_counts_abs =
-              (acc_counts_abs > 0) ? (uint64_t)acc_counts_abs : 0u;
-          const uint32_t diag_next_counts = next_counts;
-
-
-          /* DIAGNOSE: TIM2-Rohzustand nach Übernahme der letzten dcnt-Differenz sichern. */
-          const uint32_t diag_tim2_cnt_at_end =
-              __HAL_TIM_GET_COUNTER(&htim2);
-          /* DIAGNOSE: */
-          const uint32_t diag_cnt_zero_at_end =
-              cnt_zero;
-          /* DIAGNOSE: */
-          const uint32_t diag_last_cnt_at_end =
-              last_cnt;
-          /* DIAGNOSE: */
-          const int32_t diag_tim2_from_zero_at_end =
-              (int32_t)(diag_tim2_cnt_at_end - diag_cnt_zero_at_end);
-          /* DIAGNOSE: */
-          const int32_t diag_tim2_minus_last_at_end =
-              (int32_t)(diag_tim2_cnt_at_end - diag_last_cnt_at_end);
-          /* DIAGNOSE: */
-          const int64_t diag_acc_counts_signed =
-              acc_counts;
-
-          uint8_t diag_retry_condition = 0u;
-          uint8_t diag_retry_success   = 0u;
-          uint8_t diag_retry_timeout   = 0u;
-
-
-
-          /* Endtoleranz für das letzte reguläre 360°-Frame:
-             Der Abschlussversuch darf nur gestartet werden, wenn das nächste
-             noch offene Frame 360° ist. Die zugehörige Countschwelle darf
-             entweder bereits erreicht sein oder höchstens um die festgelegte
-             Endtoleranz unterschritten werden.
-
-             Bei bereits erreichter oder überschrittener Schwelle beträgt die
-             Differenz null. Dadurch bleibt der bisherige exakte Fall erhalten. */
-          const uint64_t end_missing_counts =
-              (diag_acc_counts_abs < (uint64_t)diag_next_counts)
-                  ? ((uint64_t)diag_next_counts - diag_acc_counts_abs)
-                  : 0u;
-
-          diag_retry_condition =
-              ((diag_scan_idx == (SCANS_PER_REV - 1u)) &&
-               (end_missing_counts <= (uint64_t)TOF_END_360_TOL_COUNTS))
-                  ? 1u
-                  : 0u;
-
-
-
-          if (diag_retry_condition != 0u) {
-
-            const uint32_t t_retry0 = HAL_GetTick();
-            bool got_360_at_end = false;
-
-            while ((HAL_GetTick() - t_retry0) < TOF_END_360_RETRY_MS) {
-
-              const uint16_t angle_x100 = 36000u;
-              double angle_encoder_deg =
-                  (double)acc_counts_abs * 360.0 / (double)CNT_PER_360;
-
-              got_360_at_end =
-                  sensor_min_poll((double)angle_x100, (float)angle_encoder_deg);
-
-              /* Falls ein Frame erzeugt wurde, sofort in den USB-Ring weiterreichen. */
-              tof_usb_send_pending_packets();
-              usb_tx_service();
-
-              if (got_360_at_end) {
-                const uint32_t base_step = CNT_PER_360 / SCANS_PER_REV;
-                const uint32_t rem_step  = CNT_PER_360 % SCANS_PER_REV;
-
-                diag_retry_success = 1u;
-
-                /* 360°-Frame wurde erfolgreich erzeugt.
-                   scan_idx wird wie in der normalen Winkelschleife weitergeschaltet. */
-                scan_idx++;
-                next_counts += base_step;
-
-                err_acc += rem_step;
-                if (err_acc >= SCANS_PER_REV) {
-                  next_counts += 1u;
-                  err_acc -= SCANS_PER_REV;
-                }
-
-                break;
-              }
-            }
-
-            if (diag_retry_success == 0u) {
-              diag_retry_timeout = 1u;
-            }
-          }
-
-          /* Eventuell erzeugte ToF-Pakete vor dem Stop noch in den USB-Ring schieben. */
-          tof_usb_send_pending_packets();
-
-          /* Diagnose als eigenes USB-Paket senden.
-             Der Python-Empfänger schreibt dieses Paket in eine separate .diag.csv
-             und nicht in die reguläre .bin-Datei. */
-          tof_send_end_diag(
-              diag_scan_idx,
-              diag_acc_counts_abs,
-              diag_next_counts,
-              diag_retry_condition,
-              diag_retry_success,
-              diag_retry_timeout
-          );
-
-          /* USB-Ring noch einmal bedienen, bevor die Messung beendet wird. */
-          usb_tx_service();
-
-          measuring = false;
-          is_end = true;
-          end_requested = false;
-
-          stop_rang();
-
-          #if TOF_END_TIM2_DIAG_PRINTF
-          /*
-           * Nur Diagnose nach dem Beenden der ToF-Messung.
-           * Die Werte werden absichtlich viermal ausgegeben, damit sie
-           * im gemeinsamen USB-CDC-Datenstrom sicher sichtbar sind.
-           */
-          const uint32_t diag_tim2_cnt_after_stop =
-              __HAL_TIM_GET_COUNTER(&htim2);
-
-          const int32_t diag_tim2_from_zero_after_stop =
-              (int32_t)(diag_tim2_cnt_after_stop - diag_cnt_zero_at_end);
-
-          /*
-           * Bereits erzeugte Binärpakete zuerst weiter senden, damit die
-           * Textdiagnose möglichst sauber danach im CDC-Strom erscheint.
-           */
-          usb_tx_service();
-          tim6_delay_ms_local(20u);
-
-          for (uint32_t rep = 1u;
-               rep <= TOF_END_TIM2_DIAG_REPEAT_COUNT;
-               ++rep) {
-
-            printf(
-                "\n\n[TOF_END_TIM2_DIAG] \n\r"
-                "rep=%lu/%lu \n\r"
-                "tim2_end=%lu cnt_zero=%lu last_cnt=%lu \n\r"
-                "raw_from_zero=%ld raw_minus_last=%ld \n\r"
-                "tim2_after_stop=%lu raw_after_stop=%ld \n\r"
-                "acc_abs=%lu acc_signed=%ld \n\r"
-                "scan_pre=%lu next_pre=%lu \n\r"
-                "scan_post=%lu next_post=%lu \n\r"
-                "retry_cond=%u retry_ok=%u retry_timeout=%u\r\n\n\n",
-
-                (unsigned long)rep,
-                (unsigned long)TOF_END_TIM2_DIAG_REPEAT_COUNT,
-
-                (unsigned long)diag_tim2_cnt_at_end,
-                (unsigned long)diag_cnt_zero_at_end,
-                (unsigned long)diag_last_cnt_at_end,
-
-                (long)diag_tim2_from_zero_at_end,
-                (long)diag_tim2_minus_last_at_end,
-
-                (unsigned long)diag_tim2_cnt_after_stop,
-                (long)diag_tim2_from_zero_after_stop,
-
-                (unsigned long)diag_acc_counts_abs,
-                (long)diag_acc_counts_signed,
-
-                (unsigned long)diag_scan_idx,
-                (unsigned long)diag_next_counts,
-
-                (unsigned long)scan_idx,
-                (unsigned long)next_counts,
-
-                (unsigned)diag_retry_condition,
-                (unsigned)diag_retry_success,
-                (unsigned)diag_retry_timeout
-            );
-
-            usb_tx_service();
-            tim6_delay_ms_local(TOF_END_TIM2_DIAG_REPEAT_DELAY_MS);
-          }
-#endif
-        }
 
 
     }

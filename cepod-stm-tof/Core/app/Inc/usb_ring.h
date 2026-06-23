@@ -31,9 +31,6 @@ extern "C" {
 typedef enum {
     USB_PKT_TOF_FRAME = 0x01,
     USB_PKT_TOF_SYNC_START = 0x02,
-
-    /* Diagnosepaket am ToF-Messende.*/
-    USB_PKT_TOF_END_DIAG = 0x03,
 } usb_pkt_type_t;
 
 #pragma pack(push, 1)
@@ -94,24 +91,6 @@ typedef struct {
 } UsbTofSyncStartPayload;
 
 
-/**
- * @brief Payload for ToF end diagnostic.
- *
- * Dieses Paket beschreibt den Zustand am ToF-Messende.
- * Es wird nicht als reguläres ToF-Frame ausgewertet.
- */
-typedef struct {
-    uint32_t t_end_us;          /* TIM5-Zeitpunkt der Diagnose */
-    uint32_t scan_idx;          /* scan_idx vor dem Abschluss-Retry */
-    uint64_t acc_counts_abs;    /* aufsummierte Encoder-Counts */
-    uint32_t next_counts;       /* nächste offene Winkelschwelle */
-
-    uint8_t retry_condition;    /* 1: 360°-Abschlussversuch freigegeben:
-                                Schwelle erreicht oder innerhalb der Endtoleranz */
-    uint8_t retry_success;      /* 1: 360°-Frame wurde im Retry erzeugt */
-    uint8_t retry_timeout;      /* 1: Retry lief bis Timeout ohne Erfolg */
-    uint8_t reserved;           /* Reserve für saubere Paketgröße */
-} UsbTofEndDiagPayload;
 
 
 #pragma pack(pop)

@@ -67,9 +67,6 @@ extern PodCtrlState pod_ctrl;
 
 
 
-/* Eine Diagnosezeile pro Runde nach Sync-Ende ausgeben. */
-#define ENC_SIM_END_DIAG_PRINTF 0u
-
 /* Geschwindigkeit der schnellen Endkorrektur. */
 #define ENC_SIM_END_CATCHUP_TOF_CPS  200u
 

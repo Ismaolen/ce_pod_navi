@@ -97,12 +97,6 @@ static volatile uint32_t encsim_stop_at_counts = 0u;
 static volatile bool encsim_counting_active = false;
 static volatile bool encsim_stop_at_target  = false;
 
-/* Diagnose der gezielten Endkorrektur. */
-static volatile bool     encsim_catchup_done       = false;
-static volatile uint32_t encsim_catchup_done_counts = 0u;
-static volatile uint32_t encsim_catchup_done_ms     = 0u;
-
-
 
 static volatile uint8_t encsim_reset_req = 0;
 
@@ -172,9 +166,6 @@ static inline void tim15_encoder_sim_start_safe(uint32_t arr)
   encsim_stop_at_target = false;
   encsim_counting_active = true;
 
-  encsim_catchup_done        = false;
-  encsim_catchup_done_counts = 0u;
-  encsim_catchup_done_ms     = 0u;
 
   /* Erst ab jetzt werden reale CH2-Compare-Flanken gezählt. */
   TIM15->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC2E);
@@ -220,13 +211,6 @@ static bool tim15_encoder_sim_start_end_catchup(uint32_t target_counts)
   if (arr < 1u) {
     arr = 1u;
   }
-
-
-
-
-
-
-
   /* Alte geschwindigkeitsbasierte Simulation sicher anhalten. */
   TIM15->DIER &= ~TIM_DIER_CC2IE;
   TIM15->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
@@ -257,9 +241,6 @@ static bool tim15_encoder_sim_start_end_catchup(uint32_t target_counts)
       (3u << 4) |
       (3u << 12);
 
-  encsim_catchup_done        = false;
-  encsim_catchup_done_counts = 0u;
-  encsim_catchup_done_ms     = 0u;
 
   encsim_stop_at_counts = target_counts;
   encsim_stop_at_target = true;
@@ -303,11 +284,6 @@ void encoder_ab_sim_on_tim15_ch2_irq(void)
   /* Endkorrektur beim exakt vorgegebenen Zielcount beenden. */
   if (encsim_stop_at_target &&
       (encsim_emitted_counts >= encsim_stop_at_counts)) {
-
-    /* Ziel der Endkorrektur erreicht. */
-    encsim_catchup_done_counts = encsim_emitted_counts;
-    encsim_catchup_done_ms     = HAL_GetTick();
-    encsim_catchup_done        = true;
 
     TIM15->DIER &= ~TIM_DIER_CC2IE;
     TIM15->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC2E);
@@ -501,7 +477,6 @@ static void rot_send_reach(const uint32_t t_rel_us, const uint32_t prog,
    usb_send_packet(USB_PKT_ROT_REACH, USB_PKT_FLAG_NONE,
                    &rot_reach, sizeof(rot_reach));
 }
-
  static void rot_send_stop_dbg(const uint16_t dt_ms, const uint16_t dmed,
                                const uint16_t a1, const uint16_t a2,
                                const uint16_t a3)
@@ -743,19 +718,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   uint32_t end_catchup_needed_counts  = 0u;
 
   bool end_catchup_allowed = false;
-  uint32_t diag_catchup_start_ms     = 0u;
-  uint32_t diag_emitted_at_stop      = 0u;
-  uint32_t diag_emitted_before_sync  = 0u;
-  uint32_t diag_sync_ms              = 0u;
 
-  uint32_t diag_tim15_arr_before_sync  = 0u;
-  uint32_t diag_tim15_cnt_before_sync  = 0u;
-  uint32_t diag_tim15_ccer_before_sync = 0u;
-  uint32_t diag_tim15_dier_before_sync = 0u;
-  uint32_t diag_tim15_cr1_before_sync  = 0u;
-
-  uint8_t diag_catchup_active_before_sync = 0u;
-  uint8_t diag_catchup_done               = 0u;
   for (;;)
     {
     const uint32_t t = HAL_GetTick();
@@ -993,9 +956,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
               end_catchup_target_counts
           );
 
-      if (end_catchup_started) {
-        diag_catchup_start_ms = HAL_GetTick();
-      }
     }
   }
 
@@ -1136,8 +1096,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   }
 
 
-  diag_emitted_at_stop = encsim_emitted_counts;
-
     if (start_sig_send_sucseffully) {
     if (reached && stop_confirmed) {
 
@@ -1165,88 +1123,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
     /* Sync-Ende erst nach:
        - bestätigtem Motorstillstand und
        - abgeschlossener Encoder-Endkorrektur. */
-#if ENC_SIM_END_DIAG_PRINTF
-      diag_emitted_before_sync =
-    encsim_emitted_counts;
-
-      diag_sync_ms =
-          HAL_GetTick();
-
-      diag_catchup_active_before_sync =
-          encsim_stop_at_target ? 1u : 0u;
-
-      diag_catchup_done =
-          encsim_catchup_done ? 1u : 0u;
-
-      diag_tim15_arr_before_sync =
-          TIM15->ARR;
-
-      diag_tim15_cnt_before_sync =
-          TIM15->CNT;
-
-      diag_tim15_ccer_before_sync =
-          TIM15->CCER;
-
-      diag_tim15_dier_before_sync =
-          TIM15->DIER;
-
-      diag_tim15_cr1_before_sync =
-          TIM15->CR1;
-
-
-
-      for (int i = 0; i < 8; ++i) {
-        const uint32_t catchup_done_ms =
-            encsim_catchup_done_ms;
-
-        const uint32_t catchup_done_counts =
-            encsim_catchup_done_counts;
-
-        const uint32_t catchup_duration_ms =
-            (diag_catchup_done && (diag_catchup_start_ms != 0u))
-                ? (catchup_done_ms - diag_catchup_start_ms)
-                : 0u;
-
-        const uint32_t post_catchup_wait_ms =
-            (diag_catchup_done &&
-             (diag_sync_ms >= catchup_done_ms))
-                ? (diag_sync_ms - catchup_done_ms)
-                : 0u;
-
-        printf(
-            "\n\n[ENDCATCHUP_DIAG] \r\n"
-            "reach=%lu target=%lu need=%lu max=%lu allowed=%u started=%u \r\n"
-            "emit_stop=%lu emit_sync=%lu \r\n"
-            "done=%u done_count=%lu catchup_ms=%lu post_ms=%lu \r\n"
-            "active_sync=%u arr=%lu cnt=%lu ccer=0x%08lX dier=0x%08lX cr1=0x%08lX\r\n\n\n",
-
-            (unsigned long)end_catchup_emitted_counts,
-            (unsigned long)end_catchup_target_counts,
-            (unsigned long)end_catchup_needed_counts,
-            (unsigned long)end_max_catchup_counts,
-            (unsigned)end_catchup_allowed,
-            (unsigned)end_catchup_started,
-
-            (unsigned long)diag_emitted_at_stop,
-            (unsigned long)diag_emitted_before_sync,
-
-            (unsigned)diag_catchup_done,
-            (unsigned long)catchup_done_counts,
-            (unsigned long)catchup_duration_ms,
-            (unsigned long)post_catchup_wait_ms,
-
-            (unsigned)diag_catchup_active_before_sync,
-            (unsigned long)diag_tim15_arr_before_sync,
-            (unsigned long)diag_tim15_cnt_before_sync,
-            (unsigned long)diag_tim15_ccer_before_sync,
-            (unsigned long)diag_tim15_dier_before_sync,
-            (unsigned long)diag_tim15_cr1_before_sync
-        );
-        usb_tx_service();
-        tim6_delay_ms(100);
-      }
-#endif
-
 
       sync_pulse_ms_end(1);
       tim15_encoder_sim_stop_clean();
