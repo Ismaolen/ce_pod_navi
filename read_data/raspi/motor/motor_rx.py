@@ -124,6 +124,11 @@ USB_ERR_STOP_WARN = 0x1001
 USB_ERR_STOP_ABORT = 0x1002
 
 # ============================================================
+# STM-printf-Diagnose
+# ============================================================
+
+H1_FLUSH_DIAG_PREFIX = b"[H1_FLUSH_DIAG]"
+# ============================================================
 # Structs
 # ============================================================
 
@@ -183,6 +188,52 @@ class Packet:
 # ============================================================
 # Parser
 # ============================================================
+
+
+class PrintfDiagParser:
+    """
+    Erkennt ausschließlich die H1-printf-Diagnose im gemischten
+    USB-Datenstrom. Binärpakete werden nicht verändert.
+    """
+
+    def __init__(self) -> None:
+        self.buffer = bytearray()
+
+    def feed(self, data: bytes) -> list[str]:
+        self.buffer.extend(data)
+        lines: list[str] = []
+
+        while True:
+            start = self.buffer.find(H1_FLUSH_DIAG_PREFIX)
+
+            if start < 0:
+                # Nur wenige Bytes behalten, falls das Präfix über
+                # zwei serielle Lesevorgänge geteilt wurde.
+                keep = len(H1_FLUSH_DIAG_PREFIX) - 1
+
+                if len(self.buffer) > keep:
+                    del self.buffer[:-keep]
+
+                break
+
+            # Zufällige Binärbytes vor dem eindeutigen Präfix entfernen.
+            if start > 0:
+                del self.buffer[:start]
+
+            # printf endet mit \r\n; \n reicht als sichere Zeilengrenze.
+            end = self.buffer.find(b"\n")
+
+            if end < 0:
+                break
+
+            raw_line = bytes(self.buffer[:end + 1])
+            del self.buffer[:end + 1]
+
+            line = raw_line.decode("ascii", errors="replace").rstrip("\r\n")
+            lines.append(line)
+
+        return lines
+
 
 class PacketParser:
     def __init__(self) -> None:
@@ -483,7 +534,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument(
         "--stop-delay",
         type=float,
-        default=1.0,
+        default=2.5,
         help="Wartezeit in Sekunden nach BAT END der letzten Runde, bevor das Script beendet wird.",
     )
     return ap.parse_args()
@@ -509,6 +560,7 @@ def main() -> int:
     out_path = args.out or default_outfile()
 
     parser = PacketParser()
+    printf_diag_parser = PrintfDiagParser()
     raw_written = 0
     pkt_count = 0
     last_seq: Optional[int] = None
@@ -544,7 +596,16 @@ def main() -> int:
                 if not data:
                     continue
 
+                # Unabhängig von -q, -b oder normalen Binärpaket-Ausgaben:
+                # erkannte H1-printf-Zeilen sofort ausgeben.
+                for diag_line in printf_diag_parser.feed(data):
+                    print(diag_line, flush=True)
+
                 parser.feed(data)
+
+
+
+
 
                 while True:
                     pkt = parser.try_parse_one()
