@@ -541,9 +541,7 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   uint32_t sim_prog_counts = 0;   // Fortschritt für die Encoder-Simulation
   uint32_t last_encsim_t = 0;
   bool stop_confirmed = false;
-  /* Diagnose der unveränderten T061-Endphase. */
-  bool flush_executed_diag = false;
-  uint32_t flush_ms_diag = 0u;
+
 
   for (;;)
     {
@@ -916,15 +914,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
 
         tim6_delay_ms(1);
       }
-
-      /*
-       * Nur Diagnose:
-       * Tatsächliche Dauer des bereits ausgeführten End-Flushs speichern.
-       */
-      flush_ms_diag = HAL_GetTick() - t_flush0;
-      flush_executed_diag = true;
-
-
     }
 
     sync_pulse_ms_end(1);
@@ -992,49 +981,6 @@ void rotate_in_place_deg_blocking(const float deg, const float rate_deg_s,
   *(motor1.in1_ccr) = *(motor1.in2_ccr) = 0;
   *(motor2.in1_ccr) = *(motor2.in2_ccr) = 0;
   *(motor3.in1_ccr) = *(motor3.in2_ccr) = 0;
-
-
-
-
-
-  /*
-   * H1-Kontrolldiagnose:
-   * Dieser Block läuft erst nach Sync-Ende, ROT_END, BAT_END und
-   * vollständigem PWM-Abschalten. Die Rotation und ToF-Messung sind
-   * zu diesem Zeitpunkt bereits beendet.
-   */
-
-  /* Zunächst 300 ms warten und dabei USB weiter bedienen. */
-  const uint32_t h1_diag_wait_t0 = HAL_GetTick();
-
-  while ((HAL_GetTick() - h1_diag_wait_t0) < 300u) {
-    usb_tx_service();
-    tim6_delay_ms(1u);
-  }
-
-  /*
-   * Fünf identische Diagnosezeilen.
-   * Zwischen der ersten bis vierten Ausgabe liegen jeweils 200 ms.
-   */
-  for (uint8_t diag_i = 0u; diag_i < 10u; ++diag_i) {
-    printf(
-        "[H1_FLUSH_DIAG] reached=%u stop_confirmed=%u "
-        "flush_executed=%u flush_ms=%lu\r\n",
-        (unsigned)reached,
-        (unsigned)stop_confirmed,
-        (unsigned)flush_executed_diag,
-        (unsigned long)flush_ms_diag
-    );
-
-    usb_tx_service();
-
-    if ((diag_i + 1u) < 5u) {
-      tim6_delay_ms(100u);
-    }
-  }
-
-
-
 
 }
 

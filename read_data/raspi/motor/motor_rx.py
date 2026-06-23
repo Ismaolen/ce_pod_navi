@@ -127,7 +127,7 @@ USB_ERR_STOP_ABORT = 0x1002
 # STM-printf-Diagnose
 # ============================================================
 
-H1_FLUSH_DIAG_PREFIX = b"[H1_FLUSH_DIAG]"
+H1_FLUSH_DIAG_PREFIX = b"[MOTOR_DIAG]"
 # ============================================================
 # Structs
 # ============================================================
@@ -192,8 +192,8 @@ class Packet:
 
 class PrintfDiagParser:
     """
-    Erkennt ausschließlich die H1-printf-Diagnose im gemischten
-    USB-Datenstrom. Binärpakete werden nicht verändert.
+    Erkennt printf-Diagnosen mit dem Präfix [MOTOR_DIAG]
+    im gemischten USB-Datenstrom.
     """
 
     def __init__(self) -> None:
@@ -534,7 +534,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument(
         "--stop-delay",
         type=float,
-        default=2.5,
+        default=1.0,
         help="Wartezeit in Sekunden nach BAT END der letzten Runde, bevor das Script beendet wird.",
     )
     return ap.parse_args()
