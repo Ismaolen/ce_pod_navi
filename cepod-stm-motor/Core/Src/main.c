@@ -211,6 +211,8 @@ int main(void)
     usb_tx_service();
     usb_tx_service();
     rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
+    usb_tx_service();
+    usb_tx_service();
     tim6_delay_ms(4000);
  }
   // ab hier läuft die normale Hauptschleife (steht jetzt)

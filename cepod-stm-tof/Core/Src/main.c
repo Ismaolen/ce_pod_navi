@@ -38,7 +38,10 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+/* Diagnose des tatsächlichen TIM2-Zählerstands beim Sync-Ende. */
+#define TOF_END_TIM2_DIAG_PRINTF             0u
+#define TOF_END_TIM2_DIAG_REPEAT_COUNT       8u
+#define TOF_END_TIM2_DIAG_REPEAT_DELAY_MS  100u
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -436,6 +439,7 @@ int mood = 1;
           cnt_zero       = now_cnt;
           last_cnt       = now_cnt;
           acc_counts_abs = 0;
+          acc_counts = 0;
 
 
           start_rang();
@@ -558,6 +562,26 @@ int mood = 1;
               (acc_counts_abs > 0) ? (uint64_t)acc_counts_abs : 0u;
           const uint32_t diag_next_counts = next_counts;
 
+
+          /* DIAGNOSE: TIM2-Rohzustand nach Übernahme der letzten dcnt-Differenz sichern. */
+          const uint32_t diag_tim2_cnt_at_end =
+              __HAL_TIM_GET_COUNTER(&htim2);
+          /* DIAGNOSE: */
+          const uint32_t diag_cnt_zero_at_end =
+              cnt_zero;
+          /* DIAGNOSE: */
+          const uint32_t diag_last_cnt_at_end =
+              last_cnt;
+          /* DIAGNOSE: */
+          const int32_t diag_tim2_from_zero_at_end =
+              (int32_t)(diag_tim2_cnt_at_end - diag_cnt_zero_at_end);
+          /* DIAGNOSE: */
+          const int32_t diag_tim2_minus_last_at_end =
+              (int32_t)(diag_tim2_cnt_at_end - diag_last_cnt_at_end);
+          /* DIAGNOSE: */
+          const int64_t diag_acc_counts_signed =
+              acc_counts;
+
           uint8_t diag_retry_condition = 0u;
           uint8_t diag_retry_success   = 0u;
           uint8_t diag_retry_timeout   = 0u;
@@ -652,6 +676,72 @@ int mood = 1;
           end_requested = false;
 
           stop_rang();
+
+          #if TOF_END_TIM2_DIAG_PRINTF
+          /*
+           * Nur Diagnose nach dem Beenden der ToF-Messung.
+           * Die Werte werden absichtlich viermal ausgegeben, damit sie
+           * im gemeinsamen USB-CDC-Datenstrom sicher sichtbar sind.
+           */
+          const uint32_t diag_tim2_cnt_after_stop =
+              __HAL_TIM_GET_COUNTER(&htim2);
+
+          const int32_t diag_tim2_from_zero_after_stop =
+              (int32_t)(diag_tim2_cnt_after_stop - diag_cnt_zero_at_end);
+
+          /*
+           * Bereits erzeugte Binärpakete zuerst weiter senden, damit die
+           * Textdiagnose möglichst sauber danach im CDC-Strom erscheint.
+           */
+          usb_tx_service();
+          tim6_delay_ms_local(20u);
+
+          for (uint32_t rep = 1u;
+               rep <= TOF_END_TIM2_DIAG_REPEAT_COUNT;
+               ++rep) {
+
+            printf(
+                "\n\n[TOF_END_TIM2_DIAG] \n\r"
+                "rep=%lu/%lu \n\r"
+                "tim2_end=%lu cnt_zero=%lu last_cnt=%lu \n\r"
+                "raw_from_zero=%ld raw_minus_last=%ld \n\r"
+                "tim2_after_stop=%lu raw_after_stop=%ld \n\r"
+                "acc_abs=%lu acc_signed=%ld \n\r"
+                "scan_pre=%lu next_pre=%lu \n\r"
+                "scan_post=%lu next_post=%lu \n\r"
+                "retry_cond=%u retry_ok=%u retry_timeout=%u\r\n\n\n",
+
+                (unsigned long)rep,
+                (unsigned long)TOF_END_TIM2_DIAG_REPEAT_COUNT,
+
+                (unsigned long)diag_tim2_cnt_at_end,
+                (unsigned long)diag_cnt_zero_at_end,
+                (unsigned long)diag_last_cnt_at_end,
+
+                (long)diag_tim2_from_zero_at_end,
+                (long)diag_tim2_minus_last_at_end,
+
+                (unsigned long)diag_tim2_cnt_after_stop,
+                (long)diag_tim2_from_zero_after_stop,
+
+                (unsigned long)diag_acc_counts_abs,
+                (long)diag_acc_counts_signed,
+
+                (unsigned long)diag_scan_idx,
+                (unsigned long)diag_next_counts,
+
+                (unsigned long)scan_idx,
+                (unsigned long)next_counts,
+
+                (unsigned)diag_retry_condition,
+                (unsigned)diag_retry_success,
+                (unsigned)diag_retry_timeout
+            );
+
+            usb_tx_service();
+            tim6_delay_ms_local(TOF_END_TIM2_DIAG_REPEAT_DELAY_MS);
+          }
+#endif
         }
 
 

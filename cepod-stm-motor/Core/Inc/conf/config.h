@@ -57,24 +57,27 @@ extern PodCtrlState pod_ctrl;
 
 
 
-/* Geschwindigkeit der gezielten Endkorrektur.
-   CH2 erzeugt pro vollständigem ToF-Count eine steigende Flanke.
-   Bei 200 Counts/s dauern maximal 16 Korrektur-Counts höchstens 80 ms. */
-#define ENC_SIM_END_CATCHUP_TOF_CPS     200u
 
-/* Nur kleine bekannte Simulationsrückstände korrigieren. */
-#define ENC_SIM_END_MAX_CATCHUP_COUNTS  16u
-
-
-
-
-
-
-
-
-/* Endphase nach bestätigtem Stillstand:
- * Zeit, in der die Encoder-Simulation vor dem Sync-Ende weiterläuft.
+/*
+ * Endkorrektur als Winkelanteil, nicht als feste Counts.
+ * X1000 bedeutet: 1000 = 1,000 Grad.
  */
-#define ROT_END_FLUSH_MS      300u
+#define ENC_SIM_END_MAX_CATCHUP_DEG_X1000  1000u  /* 1,0° */
+#define ENC_SIM_END_GUARD_DEG_X1000         400u  /* 0,4° */
+
+
+
+/* Eine Diagnosezeile pro Runde nach Sync-Ende ausgeben. */
+#define ENC_SIM_END_DIAG_PRINTF 0u
+
+/* Geschwindigkeit der schnellen Endkorrektur. */
+#define ENC_SIM_END_CATCHUP_TOF_CPS  200u
+
+/* Nur Sicherheitswartezeit, falls die schnelle Korrektur beim Stillstand
+   ausnahmsweise noch nicht fertig ist. */
+#define ENC_SIM_END_CATCHUP_TIMEOUT_MS  120u
+
+
+
 
 #endif //CEPOD_STM_MOTOR_CONFIG_H
