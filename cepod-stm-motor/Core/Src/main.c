@@ -52,12 +52,19 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
+#define TEST_ROUND_COUNT_PACKET_SIZE 6u
 
+static volatile uint8_t  test_round_count = 0u;
+static volatile uint8_t test_round_count_received = 0u;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
+static void receive_test_round_count_usb(
+    const uint8_t *buf,
+    uint32_t len
+);
 static void UserDefInit(void);
 
 
@@ -149,35 +156,9 @@ int main(void)
   usb_tx_service();usb_tx_service();usb_tx_service();
 
 
- // Timer starten
+  // Timer starten
   // Ohne MOE bleiben die Ausgänge tristate.
-
-
-  encoder_ab_sim_init();  // <— NEU
-
-
-
-  /*
-  static int32_t last_cnt = 0;
-  int32_t cnt = __HAL_TIM_GET_COUNTER(&htim4);   // Motor3-Encoder
-  int32_t dcnt = (int32_t)(cnt - last_cnt);
-  last_cnt = cnt;
-
-  // counts/ms -> counts/s
-  float cps = (float)dcnt * 1000.0f;
-
-  // z.B.: 4 Kanten pro Zählschritt (X4) ausgeben:
-  float f_out = fabsf(cps) * 4.0f;   // gewünschte A/B-Kantenrate
-
-  if (f_out < 1.0f) f_out = 1.0f;    // nicht auf 0 gehen (oder gate den Timer)
-  uint32_t ARR = (uint32_t)(1000000.0f / (2.0f * f_out)) - 1u;
-
-  TIM15->ARR  = ARR;
-  TIM15->CCR1 = 0;
-  TIM15->CCR2 = (ARR + 1u) / 2u;
-  TIM15->EGR  = TIM_EGR_UG;          // Preload -> Active*/
-
-
+  encoder_ab_sim_init();
 
 
   // Initialisiere den Odometry‐Zeitstempel
@@ -187,33 +168,9 @@ int main(void)
 
   // rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
 
-  uint32_t round_count = 10;
-  for (uint32_t round_no = 1; round_no <= round_count; ++round_no){
-    // "Rotation-Nummer: %d\n\r"
-    UsbRotMarkerPayload rot_start = {
-      .rotation_num = round_no,
-      .marker       = USB_ROT_MARKER_NUMBER
-  };
-    usb_send_packet(USB_PKT_ROT_MARKER, USB_PKT_FLAG_NONE, &rot_start, sizeof(rot_start));
-    usb_tx_service();
-    usb_tx_service();
-
-    usb_tx_service();
-    usb_tx_service();
-    rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
-    tim6_delay_ms(4000);
- }
-  // ab hier läuft die normale Hauptschleife (steht jetzt)
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
-  usb_tx_service();
+  uint8_t round_count = 0u;
 
 
-  while (1) {
-
-  __WFI();
-  }
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -221,6 +178,46 @@ int main(void)
 
   while (1)
   {
+
+      /*
+       * Ein neuer Test beginnt erst, nachdem über USB-CDC ein gültiges
+       * Paket mit der Rundenzahl empfangen wurde.
+       */
+
+     /* Der Test startet erst, nachdem der Raspberry Pi
+      * eine gültige Rundenzahl übertragen hat.
+      */
+      while (test_round_count_received == 0u) {
+          usb_tx_service();
+          __WFI();
+      }
+
+      round_count = test_round_count;
+
+      for (uint16_t round_no = 1; round_no <= round_count; ++round_no){
+          // "Rotation-Nummer: %d\n\r"
+          UsbRotMarkerPayload rot_start = {
+              .rotation_num = round_no,
+              .marker       = USB_ROT_MARKER_NUMBER
+          };
+          usb_send_packet(USB_PKT_ROT_MARKER, USB_PKT_FLAG_NONE, &rot_start, sizeof(rot_start));
+          usb_tx_service();
+          usb_tx_service();
+
+          usb_tx_service();
+          usb_tx_service();
+          rotate_in_place_deg_blocking(360.0f, rate_deg_s, cnt_per_360_m3, dir_sign);
+
+        if (round_no == round_count) {
+          test_round_count_received = 0u;
+        }
+          tim6_delay_ms(4000);
+      }
+
+      /*
+       * Die Schleife beginnt nun von vorne und wartet auf das
+       * nächste USB-Paket, das einen neuen Rundenzähler enthält.
+      */
 
     /* USER CODE END WHILE */
 
@@ -307,13 +304,6 @@ static void UserDefInit(void) {
 
   pod = get_pod_def();
 
-  /////////// User Changes Begin /////////////////////////
-  // === Robotergeometrie anpassen ===
-  // pod.baseline     = 152.71f;  // R in mm (vom Zentrum zu den Rädern + Gehäuse)
-  // Fallback, damit nichts durch 0 geht
-
-  /////////// User Changes END /////////////////////////
-
   pod.m1 = &motor1;
   pod.m2 = &motor2;
   pod.m3 = &motor3;
@@ -325,11 +315,93 @@ static void UserDefInit(void) {
   pod_ctrl = get_pod_ctrl_state();
 }
 
+/*
+ * Expected USB packet:
+ *
+ * Byte 0..3: 'R' 'N' 'D' '1'
+ * Byte 4:    round count as uint8_t
+ * Byte 5:    XOR checksum over byte 0 to 4
+ *
+ * Example for 10 rounds:
+ * 52 4E 44 31 0A 63
+ */
+static void receive_test_round_count_usb(
+    const uint8_t *buf,
+    uint32_t len
+)
+{
+  static uint8_t packet[TEST_ROUND_COUNT_PACKET_SIZE];
+  static uint8_t packet_index = 0u;
+
+  static const uint8_t prefix[4] = {
+    'R', 'N', 'D', '1'
+};
+
+  if (buf == NULL || len == 0u) {
+    return;
+  }
+
+  for (uint32_t i = 0u; i < len; ++i) {
+    uint8_t byte = buf[i];
+
+    /* Detect the fixed RND1 packet prefix. */
+    if (packet_index < 4u) {
+      if (byte == prefix[packet_index]) {
+        packet[packet_index++] = byte;
+      } else {
+        packet_index = 0u;
+
+        /* The same byte may already start a new packet. */
+        if (byte == prefix[0]) {
+          packet[packet_index++] = byte;
+        }
+      }
+
+      continue;
+    }
+
+    /* Read one round-count byte and one checksum byte. */
+    packet[packet_index++] = byte;
+
+    if (packet_index < TEST_ROUND_COUNT_PACKET_SIZE) {
+      continue;
+    }
+
+    uint8_t checksum = 0u;
+
+    for (uint8_t j = 0u; j < 5u; ++j) {
+      checksum ^= packet[j];
+    }
+
+    if (checksum == packet[5]) {
+      uint8_t received_round_count = packet[4];
+
+      if (
+          received_round_count > 0u
+          && test_round_count_received == 0u
+      ) {
+        test_round_count = received_round_count;
+
+        /* Store the count before publishing the receive flag. */
+        __DMB();
+        test_round_count_received = 1u;
+      }
+    }
+
+    packet_index = 0u;
+  }
+}
+
+
 void USB_CDC_RxHandler(uint8_t* Buf, uint32_t Len)
 {
-  //CDC_Transmit_FS(Buf, Len);
-  process_ctrl_state_input(&pod_ctrl, Buf, Len);
+    receive_test_round_count_usb(Buf, Len);
+  // process_ctrl_state_input(&pod_ctrl, Buf, Len);
 }
+
+
+
+
 /* USER CODE END 4 */
 
 /**

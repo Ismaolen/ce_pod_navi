@@ -537,7 +537,15 @@ def parse_args() -> argparse.Namespace:
         default=1.0,
         help="Wartezeit in Sekunden nach BAT END der letzten Runde, bevor das Script beendet wird.",
     )
-    return ap.parse_args()
+
+
+    args = ap.parse_args()
+
+    # The motor STM receives the round count as one uint8_t byte.
+    if args.rounds is not None and not (1 <= args.rounds <= 255):
+        ap.error("--rounds must be between 1 and 255.")
+
+    return args
 
 
 def open_serial(port: str, baud: int) -> serial.Serial:
@@ -554,6 +562,23 @@ def open_serial(port: str, baud: int) -> serial.Serial:
         exclusive=None,
     )
 
+def send_test_round_count(ser: serial.Serial, round_count: int) -> None:
+    """
+    Sends one RND1 packet to the motor STM.
+
+    Packet layout:
+    byte 0..3: ASCII prefix RND1
+    byte 4:    round count as uint8
+    byte 5:    XOR checksum over byte 0..4
+    """
+    packet_without_checksum = struct.pack("<4sB", b"RND1", round_count)
+
+    checksum = 0
+    for byte in packet_without_checksum:
+        checksum ^= byte
+
+    ser.write(packet_without_checksum + bytes([checksum]))
+    ser.flush()
 
 def main() -> int:
     args = parse_args()
@@ -577,6 +602,14 @@ def main() -> int:
     except Exception as exc:
         print(f"[ERROR] Serial open failed: {exc}", file=sys.stderr)
         return 1
+
+    if args.rounds is not None:
+        time.sleep(1.0)
+        send_test_round_count(ser, args.rounds)
+        print(
+            f"[INFO] Sent test round count to motor STM: "
+            f"{args.rounds}"
+        )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -645,8 +678,6 @@ def main() -> int:
                             print(quiet_line)
                     else:
                         print(f"{fmt_header(pkt)}  {decode_payload(pkt)}")
-
-
                     # Aktuelle Rotationsnummer aus ROT_MARKER übernehmen
                     if pkt.header.pkt_type == USB_PKT_ROT_MARKER:
                         try:

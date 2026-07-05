@@ -182,7 +182,15 @@ static inline void tof_usb_send_pending_packets(void)
     out.angle_encoder_deg = pkt.angle_encoder_deg;
     out.res_w      = pkt.res_w;
     out.res_h      = pkt.res_h;
+
     (void)memcpy(out.distance_mm, pkt.distance_mm, sizeof(out.distance_mm));
+
+    /* Kopiert den Zielstatus aller ToF-Zonen in das USB-Payload. */
+    (void)memcpy(out.target_status, pkt.target_status, sizeof(out.target_status));
+
+    /* Kopiert die Anzahl erkannter Ziele aller ToF-Zonen in das USB-Payload. */
+    (void)memcpy(out.nb_target_detected, pkt.nb_target_detected, sizeof(out.nb_target_detected));
+
 
     if (!usb_send_packet(USB_PKT_TOF_FRAME,
                          USB_PKT_FLAG_NONE,
@@ -219,16 +227,11 @@ bool tof_usb_preinit(void)
   // Minimal-ToF-Modul initialisieren (reiner Polling-Betrieb)
   sensor_min_init();
 
-  // Feldauswahl: Distanz + Status (leicht) — beliebig erweiterbar
-  sensor_min_set_output_mask(
-      SENSOR_MIN_F_DISTANCE_MM
-      // | SENSOR_MIN_F_TARGET_STATUS
-      // | SENSOR_MIN_F_SIGNAL_PER_SPAD
-      // | SENSOR_MIN_F_AMBIENT_PER_SPAD
-      // | SENSOR_MIN_F_RANGE_SIGMA_MM
-      // | SENSOR_MIN_F_NB_SPADS_ENABLED
-      // | SENSOR_MIN_F_REFLECTANCE
-  );
+
+  /* Wählt ausschließlich Distanz, Zielstatus, Zielanzahl und Sigma für jeden ToF-Frame aus. */
+  sensor_min_set_output_mask(SENSOR_MIN_F_DISTANCE_MM
+    | SENSOR_MIN_F_TARGET_STATUS
+    | SENSOR_MIN_F_NB_TARGET_DETECTED);
 
   // VL53L5CX konfigurieren & Ranging starten (blocking, ohne DMA)
   if (!sensor_min_tof_init()) {

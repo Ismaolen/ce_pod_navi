@@ -62,9 +62,12 @@ import datetime as dt
 # STM-TOF compact payload
 # =========================
 
-TOF_FRAME_FMT = "<IfHBB64h"
+# Definiert das Little-Endian-Format mit Distanz, Status, Zielanzahl und Sigma.
+TOF_FRAME_FMT = "<IfHBB64h64B64B"
+# Erstellt die Python-Struktur für das erweiterte ToF-Payload.
 TOF_FRAME_STRUCT = struct.Struct(TOF_FRAME_FMT)
-FRAME_SIZE = TOF_FRAME_STRUCT.size  # 140 Byte
+# Ermittelt die Größe des erweiterten ToF-Payloads.
+FRAME_SIZE = TOF_FRAME_STRUCT.size
 
 
 # =========================
@@ -122,7 +125,14 @@ def parse_frame_min(payload: bytes) -> dict:
     angle_x100 = unpacked[2]
     rw = unpacked[3]
     rh = unpacked[4]
-    distance_mm = unpacked[5:]
+
+
+    # Liest die 64 Distanzwerte aus dem erweiterten ToF-Payload.
+    distance_mm = unpacked[5:69]
+    # Liest die 64 Zielstatuswerte aus dem erweiterten ToF-Payload.
+    target_status = unpacked[69:133]
+    # Liest die 64 Anzahlen erkannter Ziele aus dem erweiterten ToF-Payload.
+    nb_target_detected = unpacked[133:197]
 
     count = rw * rh
 
@@ -131,8 +141,15 @@ def parse_frame_min(payload: bytes) -> dict:
         "angle_x100": angle_x100,
         "angle_encoder_deg": angle_encoder_deg,
         "res": (rw, rh),
+        # Speichert die Distanzwerte der tatsächlich verwendeten Zonen.
         "distance_mm": distance_mm[:count],
+        # Speichert die Zielstatuswerte der tatsächlich verwendeten Zonen.
+        "target_status": target_status[:count],
+        # Speichert die Anzahlen erkannter Ziele der tatsächlich verwendeten Zonen.
+        "nb_target_detected": nb_target_detected[:count],
     }
+
+
 
 
 def parse_sync_start(payload: bytes) -> dict:
@@ -172,19 +189,36 @@ def sync_start_to_text(sync: dict, sync_no: int, ts_ns: int) -> str:
     )
 
 
+# Formatiert einen vollständigen ToF-Frame mit allen aktiv übertragenen Zonenfeldern als Text.
 def frame_to_text(f: dict, frame_no: int, ts_ns: int) -> str:
+    # Liest Breite und Höhe der ToF-Zonenmatrix aus dem Frame.
     rw, rh = f["res"]
+
+    # Berechnet den gespeicherten Winkelwert in Grad.
     angle_deg = f["angle_x100"] / 100.0
 
+    # Filtert positive Distanzwerte für die bisherige Distanzstatistik.
     d = [x for x in f["distance_mm"] if x > 0]
+
+    # Prüft, ob mindestens ein positiver Distanzwert vorhanden ist.
     if d:
+        # Ermittelt die kleinste positive Distanz.
         d_min = min(d)
+
+        # Ermittelt die größte positive Distanz.
         d_max = max(d)
+
+        # Ermittelt den ganzzahligen Mittelwert der positiven Distanzen.
         d_avg = sum(d) // len(d)
+
+        # Formatiert die Distanzstatistik als Text.
         stats = f"distance stats: min={d_min} avg={d_avg} max={d_max} (mm)"
+    # Behandelt Frames ohne positive Distanzwerte.
     else:
+        # Kennzeichnet die Distanzstatistik als nicht verfügbar.
         stats = "distance stats: n/a"
 
+    # Gibt Kopf, Distanzmatrix, Zielstatus, Zielanzahl und Sigmawerte als Text zurück.
     return (
         f"time={format_ts_ns(ts_ns)} ts_ns={ts_ns}  "
         f"UsbTofFramePayload | frame/angle={frame_no}/{angle_deg:0.2f}°\n"
@@ -195,9 +229,14 @@ def frame_to_text(f: dict, frame_no: int, ts_ns: int) -> str:
         f"\n"
         f"distance_mm:\n"
         f"{fmt_grid(f['distance_mm'], rw, rh, width=5)}\n"
+        f"\n"
+        f"target_status:\n"
+        f"{fmt_grid(f['target_status'], rw, rh, width=5)}\n"
+        f"\n"
+        f"nb_target_detected:\n"
+        f"{fmt_grid(f['nb_target_detected'], rw, rh, width=5)}\n"
         f"\n\n"
     )
-
 
 def iter_capture_records(data: bytes):
     offset = 0

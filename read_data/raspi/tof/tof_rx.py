@@ -81,10 +81,15 @@ H       uint16_t angle_x100
 B       uint8_t res_w
 B       uint8_t res_h
 64h     int16_t distance_mm[64]
+64B     uint8_t target_status[64]
+64B     uint8_t nb_target_detected[64]
 '''
-TOF_FRAME_FMT = "<IfHBB64h"
+# Definiert das Little-Endian-Format mit Distanz, Status, Zielanzahl und Sigma.
+TOF_FRAME_FMT = "<IfHBB64h64B64B"
+# Erstellt die Python-Struktur für das erweiterte ToF-Payload.
 TOF_FRAME_STRUCT = struct.Struct(TOF_FRAME_FMT)
-FRAME_SIZE = TOF_FRAME_STRUCT.size  # 140 Byte
+# Ermittelt die Größe des erweiterten ToF-Payloads.
+FRAME_SIZE = TOF_FRAME_STRUCT.size
 
 
 
@@ -220,7 +225,14 @@ def parse_frame_min(frame_bytes: bytes) -> dict:
     angle_x100 = unpacked[2]
     rw = unpacked[3]
     rh = unpacked[4]
-    distance_mm = unpacked[5:]
+
+
+    # Liest die 64 Distanzwerte aus dem erweiterten ToF-Payload.
+    distance_mm = unpacked[5:69]
+    # Liest die 64 Zielstatuswerte aus dem erweiterten ToF-Payload.
+    target_status = unpacked[69:133]
+    # Liest die 64 Anzahlen erkannter Ziele aus dem erweiterten ToF-Payload.
+    nb_target_detected = unpacked[133:197]
 
     count = rw * rh
 
@@ -229,8 +241,16 @@ def parse_frame_min(frame_bytes: bytes) -> dict:
         "angle_x100": angle_x100,
         "angle_encoder_deg": angle_encoder_deg,
         "res": (rw, rh),
+        # Speichert die Distanzwerte der tatsächlich verwendeten Zonen.
         "distance_mm": distance_mm[:count],
+        # Speichert die Zielstatuswerte der tatsächlich verwendeten Zonen.
+        "target_status": target_status[:count],
+        # Speichert die Anzahlen erkannter Ziele der tatsächlich verwendeten Zonen.
+        "nb_target_detected": nb_target_detected[:count],
     }
+
+
+
 
 
 def fmt_grid(values, rw, rh, width=5):

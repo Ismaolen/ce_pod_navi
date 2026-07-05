@@ -77,6 +77,8 @@ typedef struct {
     uint8_t  res_w;                           /* 4 or 8 */
     uint8_t  res_h;                           /* 4 or 8 */
     int16_t  distance_mm[USB_TOF_ZONE_COUNT]; /* 64 zones for 8x8 */
+    uint8_t  target_status[USB_TOF_ZONE_COUNT]; /* Überträgt den Zielstatus jeder ToF-Zone. */
+    uint8_t  nb_target_detected[USB_TOF_ZONE_COUNT]; /* Überträgt die Anzahl erkannter Ziele jeder ToF-Zone. */
 } UsbTofFramePayload;
 
 

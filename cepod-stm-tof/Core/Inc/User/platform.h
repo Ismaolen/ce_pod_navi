@@ -114,15 +114,29 @@ typedef struct
  * I2C access.
  */
 
-// #define VL53L5CX_DISABLE_AMBIENT_PER_SPAD
-// #define VL53L5CX_DISABLE_NB_SPADS_ENABLED
+
 // #define VL53L5CX_DISABLE_NB_TARGET_DETECTED
-// #define VL53L5CX_DISABLE_SIGNAL_PER_SPAD
-// #define VL53L5CX_DISABLE_RANGE_SIGMA_MM
 // #define VL53L5CX_DISABLE_DISTANCE_MM
-// #define VL53L5CX_DISABLE_REFLECTANCE_PERCENT
 // #define VL53L5CX_DISABLE_TARGET_STATUS
-// #define VL53L5CX_DISABLE_MOTION_INDICATOR
+
+
+
+#define VL53L5CX_DISABLE_RANGE_SIGMA_MM
+
+/* Deaktiviert die Übertragung der Umgebungslichtwerte pro SPAD. */
+#define VL53L5CX_DISABLE_AMBIENT_PER_SPAD
+
+/* Deaktiviert die Übertragung der Anzahl aktivierter SPADs. */
+#define VL53L5CX_DISABLE_NB_SPADS_ENABLED
+
+/* Deaktiviert die Übertragung der Signalstärke pro SPAD. */
+#define VL53L5CX_DISABLE_SIGNAL_PER_SPAD
+
+/* Deaktiviert die Übertragung der geschätzten Reflektivität. */
+#define VL53L5CX_DISABLE_REFLECTANCE_PERCENT
+
+/* Deaktiviert die Übertragung der Bewegungserkennung. */
+#define VL53L5CX_DISABLE_MOTION_INDICATOR
 
 /**
  * @param (VL53L5CX_Platform*) p_platform : Pointer of VL53L5CX platform

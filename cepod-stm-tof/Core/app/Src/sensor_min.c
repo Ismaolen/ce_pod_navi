@@ -63,13 +63,14 @@ static sensor_min_module_t s_state;
 
 /* Vollständige Feldmaske aller unterstützten Ausgaben */
 #define SENSOR_MIN_FIELDS_ALL ( \
-    SENSOR_MIN_F_DISTANCE_MM       | \
-    SENSOR_MIN_F_TARGET_STATUS     | \
-    SENSOR_MIN_F_RANGE_SIGMA_MM    | \
-    SENSOR_MIN_F_SIGNAL_PER_SPAD   | \
-    SENSOR_MIN_F_AMBIENT_PER_SPAD  | \
-    SENSOR_MIN_F_NB_SPADS_ENABLED  | \
-    SENSOR_MIN_F_REFLECTANCE)
+SENSOR_MIN_F_DISTANCE_MM        | \
+SENSOR_MIN_F_TARGET_STATUS      | \
+SENSOR_MIN_F_RANGE_SIGMA_MM     | \
+SENSOR_MIN_F_SIGNAL_PER_SPAD    | \
+SENSOR_MIN_F_AMBIENT_PER_SPAD   | \
+SENSOR_MIN_F_NB_SPADS_ENABLED   | \
+SENSOR_MIN_F_REFLECTANCE        | \
+SENSOR_MIN_F_NB_TARGET_DETECTED)
 
 /* =========================== Öffentliche API (Teil 1) ====================== */
 
@@ -480,12 +481,13 @@ static inline void copy_selected_fields(sensor_min_frame_t *restrict dst,
                      (size_t)count * sizeof(uint8_t));
     }
 
-    if ((mask & SENSOR_MIN_F_RANGE_SIGMA_MM) != 0u) {
-        (void)memcpy(dst->range_sigma_mm,
-                     src->range_sigma_mm,
-                     (size_t)count * sizeof(uint16_t));
-    }
+    //if ((mask & SENSOR_MIN_F_RANGE_SIGMA_MM) != 0u) {
+    //    (void)memcpy(dst->range_sigma_mm,
+    //                 src->range_sigma_mm,
+    //                 (size_t)count * sizeof(uint16_t));
+    //}
 
+    /*
     if ((mask & SENSOR_MIN_F_SIGNAL_PER_SPAD) != 0u) {
         (void)memcpy(dst->signal_per_spad,
                      src->signal_per_spad,
@@ -509,11 +511,14 @@ static inline void copy_selected_fields(sensor_min_frame_t *restrict dst,
                      src->reflectance,
                      (size_t)count * sizeof(uint8_t));
     }
+    */
 
-    //if ((mask & SENSOR_MIN_F_NB_TARGET_DETECTED) != 0u) {
-    //    memcpy(dst->nb_target_detected,
-    //           src->nb_target_detected, (size_t)count * sizeof(uint8_t));
-    //}
+    /* Prüft, ob die Anzahl erkannter Ziele für den Frame angefordert wurde. */
+    if ((mask & SENSOR_MIN_F_NB_TARGET_DETECTED) != 0u) {
+        /* Kopiert die Anzahl erkannter Ziele aller verwendeten Zonen in den Frame. */
+        (void)memcpy(dst->nb_target_detected, src->nb_target_detected, (size_t)count * sizeof(uint8_t));
+        /* Schließt den Kopierblock für die Anzahl erkannter Ziele ab. */
+    }
 
 }
 

@@ -48,6 +48,8 @@ extern "C" {
 #define SENSOR_MIN_F_AMBIENT_PER_SPAD   (1u << 4)
 #define SENSOR_MIN_F_NB_SPADS_ENABLED   (1u << 5)
 #define SENSOR_MIN_F_REFLECTANCE        (1u << 6)
+/* Definiert das Maskenbit für die Anzahl erkannter Ziele pro Zone. */
+#define SENSOR_MIN_F_NB_TARGET_DETECTED (1u << 7)
 
 /* Default-Auswahl: Distanz + Status (leichtgewichtig, robust). */
 #define SENSOR_MIN_FIELDS_DEFAULT ( \
@@ -78,6 +80,8 @@ typedef struct {
   /* Nutzdaten-Arrays (nur die ersten res_w*res_h Einträge sind gültig)        */
   int16_t  distance_mm[SENSOR_MIN_MAX_ZONES];
   uint8_t  target_status[SENSOR_MIN_MAX_ZONES];
+  /* Speichert die Anzahl erkannter Ziele für jede ToF-Zone. */
+  uint8_t  nb_target_detected[SENSOR_MIN_MAX_ZONES];
   uint16_t range_sigma_mm[SENSOR_MIN_MAX_ZONES];
   uint32_t signal_per_spad[SENSOR_MIN_MAX_ZONES];
   uint32_t ambient_per_spad[SENSOR_MIN_MAX_ZONES];
