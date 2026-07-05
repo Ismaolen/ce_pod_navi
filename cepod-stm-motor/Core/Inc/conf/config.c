@@ -13,7 +13,7 @@
 // const uint32_t cnt_per_360_m3 = 5726;
 //const uint32_t cnt_per_360_m3 = 5688;
 // const uint32_t cnt_per_360_m3 = 5661;
-const float    rate_deg_s      = 8.0f;
+const float    rate_deg_s      = 9.4917936f;
 const int8_t   dir_sign        = 1;      // +1 oder -1
 
 

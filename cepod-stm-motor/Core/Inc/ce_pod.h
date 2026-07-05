@@ -28,6 +28,7 @@ typedef struct {
 	float            speed_ramp;
 	uint16_t           last_enc;
 	uint32_t           last_time;
+	float			   expected_tick_remainder;
 	int16_t            cur_pwm;
 
 	// PWM vor Batterie-Kompensation

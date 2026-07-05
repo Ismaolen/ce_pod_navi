@@ -465,6 +465,7 @@ void enable_speed_ctrl(MotorDef *mdef)
 	mdef->last_time	= HAL_GetTick();
 	mdef->speed_ctrl   = true;
 	mdef->cur_pwm_nom  = 0; // nominale PWM zurücksetzen
+	mdef->expected_tick_remainder = 0.0f; // Rest vor jeder neuen Rotation zurücksetzen
 }
 
 void disable_speed_ctrl(MotorDef *mdef)
@@ -537,16 +538,22 @@ void speed_ctrl_step(MotorDef *mdef)
     uint16_t cur_enc   = get_encoder(mdef);
     int32_t  enc_delta = (int16_t)(cur_enc - mdef->last_enc);
 
-    /* Erwartete Ticks im Fenster – auf nächsten Tick runden */
-    float exp_ticks_f = ((float)mdef->cur_speed *
-                         (float)mdef->enc_steps_per_rotation *
-                         (float)dt_ms) / 60000.0f;            // [ticks]
-    int32_t expected_enc_delta = (int32_t)lrintf(exp_ticks_f);
+	/* Erwartete Encoder-Counts einschließlich des Restes aus dem vorherigen Regelzyklus. */
+	float exp_ticks_f = ((float)mdef->cur_speed *
+						 (float)mdef->enc_steps_per_rotation *
+						 (float)dt_ms) / 60000.0f;
 
-    /* Bei sehr kleinen Geschwindigkeiten sicherstellen, dass wir nicht „0“ erwarten */
-    if ((expected_enc_delta == 0) && (mdef->speed_target != 0)) {
-        expected_enc_delta = (mdef->cur_speed >= 0) ? +1 : -1;
-    }
+	/* Rest aus dem vorherigen Intervall ergänzen, damit kein Rundungsfehler verloren geht. */
+	float expected_ticks_total =
+			exp_ticks_f + mdef->expected_tick_remainder;
+
+	/* Erwartungswert für den PID-Vergleich auf den nächstliegenden ganzen Count runden. */
+	int32_t expected_enc_delta = (int32_t)lrintf(expected_ticks_total);
+
+	/* Neuen Rundungsrest für das nächste Regelintervall speichern. */
+	mdef->expected_tick_remainder =
+			expected_ticks_total - (float)expected_enc_delta;
+
 
     /* Regelfehler (Einheit: Ticks pro Fenster) */
     int32_t speed_ctrl_err = expected_enc_delta - enc_delta;
@@ -592,63 +599,6 @@ void speed_ctrl_step(MotorDef *mdef)
 
 
 
-
-void speed_ctrl_step1(MotorDef *mdef)
-{
-	if (mdef->speed_ctrl == false) return;
-
-	uint16_t cur_enc   = get_encoder(mdef);
-	int32_t  enc_delta = (int16_t)(cur_enc - mdef->last_enc);
-
-	uint32_t cur_time   = HAL_GetTick();
-	uint32_t time_delta = cur_time - mdef->last_time;
-
-	if (time_delta == 0) return;
-
-	if (mdef->cur_speed < mdef->speed_target)
-	{
-		mdef->cur_speed += mdef->speed_ramp;
-		if (mdef->cur_speed > mdef->speed_target) mdef->cur_speed = mdef->speed_target;
-	} 
-	else if (mdef->cur_speed > mdef->speed_target) 
-	{
-		mdef->cur_speed -= mdef->speed_ramp;
-		if (mdef->cur_speed < mdef->speed_target) mdef->cur_speed = mdef->speed_target;			
-	}
-
-
-	int32_t expected_enc_delta = 
-		(int32_t)(mdef->cur_speed) * 
-		(int32_t)(mdef->enc_steps_per_rotation) * 
-		(int32_t)time_delta / 60000;
-
-	// check if we want to go so slow that we need a bigger time delta
-	// early return to avoid updating
-	if ((expected_enc_delta == 0) && (mdef->speed_target != 0)) return; 
-
-	mdef->last_enc  = cur_enc;
-	mdef->last_time = cur_time;
-
-	int32_t speed_ctrl_err = expected_enc_delta - enc_delta;
-
-	float err_delta = (float)(speed_ctrl_err - mdef->last_spd_ctrl_err) / (float)time_delta;
-
-	mdef->last_spd_ctrl_err = speed_ctrl_err;
-
-	mdef->spd_ctrl_err_sum += speed_ctrl_err;
-
-	float pwm_update = 
-		(float)speed_ctrl_err		   * mdef->k_p + 
-		(float)(mdef->spd_ctrl_err_sum) * mdef->k_i +
-		err_delta					   * mdef->k_d;
-
-	int16_t new_pwm = (int16_t)((float)(mdef->cur_pwm) + pwm_update);
-
-	if (new_pwm >  1000) new_pwm = 1000;
-	if (new_pwm < -1000) new_pwm = -1000;
-
-	set_motor_pwm(mdef,new_pwm);
-}
 
 uint16_t get_encoder(MotorDef *mdef)
 {
@@ -811,6 +761,7 @@ MotorDef get_motor_def(void) {
 
 	result.last_enc	 = 0;
 	result.last_time	= 0;
+	result.expected_tick_remainder = 0.0f;
 	result.cur_pwm	  = 0;
 
 	result.last_spd_ctrl_err = 0;
