@@ -60,6 +60,7 @@ This script:
 """
 
 import argparse
+from datetime import datetime
 import struct
 import sys
 import time
@@ -265,8 +266,12 @@ def print_frame_live(f: dict, fps: float | None, frame_no: int):
     rw, rh = f["res"]
     angle = f["angle_x100"] / 100.0
 
+    # Aktuelle lokale Uhrzeit mit Millisekunden
+    current_time = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+
     print(
-        f"UsbTofFramePayload | frame/angle={frame_no}/{angle:0.2f}°\n"
+        f"[{current_time}] "
+        f"frame/angle={frame_no}/{angle:0.2f}°\n"
         f"t={f['t_int_us']} us "
         f"angle_encoder={f['angle_encoder_deg']:0.6f}° "
         f"res={rw}x{rh}"
