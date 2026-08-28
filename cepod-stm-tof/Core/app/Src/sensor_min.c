@@ -175,6 +175,19 @@ bool sensor_min_tof_init(void)
     rc = vl53l5cx_set_resolution(&s_state.cfg, VL53L5CX_RESOLUTION_8X8);
     if (rc != 0u) { printf("vl53l5cx_set_resolution Fehlgeschlagen 293\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }
 
+    uint8_t resolution = 0u;
+
+    rc = vl53l5cx_get_resolution(
+        &s_state.cfg,
+        &resolution
+    );
+
+    if ((rc != 0u) ||
+        (resolution != VL53L5CX_RESOLUTION_8X8)) {
+        sensor_min_error_set(SENSOR_MIN_ERR_ULD);
+        return false;
+        }
+
     /* 3) Ranging-Mode = CONTINUOUS (beste Reichweite/Robustheit) */
     rc = vl53l5cx_set_ranging_mode(&s_state.cfg, VL53L5CX_RANGING_MODE_AUTONOMOUS);
     if (rc != 0u) { printf("vl53l5cx_set_ranging_mode Fehlgeschlagen 297\n\r"); sensor_min_error_set(SENSOR_MIN_ERR_ULD); return false; }  /*  */
@@ -555,11 +568,9 @@ bool sensor_min_poll(double angle_deg_x100, float angle_encoder_deg)
     }
 
     /* Auflösung & Zonenanzahl */
-    uint8_t res = 0u;
-    (void)vl53l5cx_get_resolution(&s_state.cfg, &res);
-    uint16_t zones = (res == VL53L5CX_RESOLUTION_8X8) ? 64u : 16u;
-    uint8_t  rw    = (res == VL53L5CX_RESOLUTION_8X8) ? 8u  : 4u;
-    uint8_t  rh    = rw;
+    const uint16_t zones = 64u;
+    const uint8_t rw = 8u;
+    const uint8_t rh = 8u;
 
     /* Frame befüllen */
     sensor_min_frame_t f;

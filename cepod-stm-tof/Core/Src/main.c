@@ -325,8 +325,6 @@ int main(void)
 int mood = 1;
   if (mood == 1) {
     // Encoder-Konfiguration
-//#define CNT_PER_360  5726u   // Encoder-Counts pro 360°
-// #define CNT_PER_360  5688u   // Encoder-Counts pro 360°
 #define CNT_PER_360  5689u   // Encoder-Counts pro 360°
 
 
