@@ -1,0 +1,266 @@
+/*
+#include "../Inc/User/platform.h"
+#include <string.h>
+
+#include "main.h"
+
+extern I2C_HandleTypeDef hi2c1;
+
+/// -------------------------------------------------------------------------- ///
+/// Configuration                                                              ///
+/// -------------------------------------------------------------------------- ///
+
+#define VL53L5CX_I2C_TIMEOUT_MS      1000U
+#define VL53L5CX_I2C_CHUNK_SIZE      256U   /// safer for long transfers ///
+
+/// -------------------------------------------------------------------------- ///
+/// Helpers                                                                    ///
+/// -------------------------------------------------------------------------- ///
+
+static uint8_t vl53l5cx_hal_to_status(HAL_StatusTypeDef hal_status)
+{
+    return (uint8_t)hal_status;   /// HAL_OK = 0, HAL_ERROR = 1, ... ///
+}
+
+/// -------------------------------------------------------------------------- ///
+/// Single byte read                                                           ///
+/// -------------------------------------------------------------------------- ///
+
+uint8_t VL53L5CX_RdByte(
+        VL53L5CX_Platform *p_platform,
+        uint16_t RegisterAdress,
+        uint8_t *p_value)
+{
+    HAL_StatusTypeDef hal_status;
+
+    if (p_platform == NULL) {
+        printf("[RdByte] ERROR: p_platform == NULL\r\n");
+        HAL_Delay(50);
+        return (uint8_t)HAL_ERROR;
+    }
+
+    if (p_value == NULL) {
+        printf("[RdByte] ERROR: p_value == NULL\r\n");
+        HAL_Delay(50);
+        return (uint8_t)HAL_ERROR;
+    }
+
+    hal_status = HAL_I2C_Mem_Read(&hi2c1,
+                                  p_platform->address,
+                                  RegisterAdress,
+                                  I2C_MEMADD_SIZE_16BIT,
+                                  p_value,
+                                  1,
+                                  VL53L5CX_I2C_TIMEOUT_MS);
+
+    if (hal_status != HAL_OK) {
+        printf("[RdByte] FAIL addr=0x%02X reg=0x%04X hal_status=%d err=0x%08lX value=0x%02X\r\n",
+               p_platform->address,
+               RegisterAdress,
+               hal_status,
+               (unsigned long)hi2c1.ErrorCode,
+               *p_value);
+        HAL_Delay(50);
+    }
+
+    return vl53l5cx_hal_to_status(hal_status);
+}
+
+/// -------------------------------------------------------------------------- ///
+/// Single byte write                                                          ///
+/// -------------------------------------------------------------------------- ///
+
+uint8_t VL53L5CX_WrByte(
+        VL53L5CX_Platform *p_platform,
+        uint16_t RegisterAdress,
+        uint8_t value)
+{
+    HAL_StatusTypeDef hal_status;
+
+    if (p_platform == NULL) {
+        printf("[WrByte] ERROR: p_platform == NULL\r\n");
+        HAL_Delay(50);
+        return (uint8_t)HAL_ERROR;
+    }
+
+    hal_status = HAL_I2C_Mem_Write(&hi2c1,
+                                   p_platform->address,
+                                   RegisterAdress,
+                                   I2C_MEMADD_SIZE_16BIT,
+                                   &value,
+                                   1,
+                                   VL53L5CX_I2C_TIMEOUT_MS);
+
+    if (hal_status != HAL_OK) {
+        printf("[WrByte] FAIL addr=0x%02X reg=0x%04X value=0x%02X hal_status=%d err=0x%08lX\r\n",
+               p_platform->address,
+               RegisterAdress,
+               value,
+               hal_status,
+               (unsigned long)hi2c1.ErrorCode);
+        HAL_Delay(50);
+    }
+
+    return vl53l5cx_hal_to_status(hal_status);
+}
+
+/// -------------------------------------------------------------------------- ///
+/// Multi byte write                                                           ///
+/// -------------------------------------------------------------------------- ///
+
+uint8_t VL53L5CX_WrMulti(
+        VL53L5CX_Platform *p_platform,
+        uint16_t RegisterAdress,
+        uint8_t *p_values,
+        uint32_t size)
+{
+    HAL_StatusTypeDef hal_status;
+    uint32_t offset = 0;
+
+    if ((p_platform == NULL) || (p_values == NULL)) {
+        return (uint8_t)HAL_ERROR;
+    }
+
+    while (offset < size) {
+        uint16_t chunk = (uint16_t)((size - offset) > VL53L5CX_I2C_CHUNK_SIZE ?
+                                     VL53L5CX_I2C_CHUNK_SIZE :
+                                     (size - offset));
+
+        hal_status = HAL_I2C_Mem_Write(&hi2c1,
+                                       p_platform->address,
+                                       (uint16_t)(RegisterAdress + offset),
+                                       I2C_MEMADD_SIZE_16BIT,
+                                       &p_values[offset],
+                                       chunk,
+                                       VL53L5CX_I2C_TIMEOUT_MS);
+
+        if (hal_status != HAL_OK) {
+            return vl53l5cx_hal_to_status(hal_status);
+        }
+
+        offset += chunk;
+    }
+
+    return (uint8_t)HAL_OK;
+}
+
+/// -------------------------------------------------------------------------- ///
+/// Multi byte read                                                            ///
+/// -------------------------------------------------------------------------- ///
+
+uint8_t VL53L5CX_RdMulti(
+        VL53L5CX_Platform *p_platform,
+        uint16_t RegisterAdress,
+        uint8_t *p_values,
+        uint32_t size)
+{
+    HAL_StatusTypeDef hal_status;
+    uint32_t offset = 0;
+
+    if ((p_platform == NULL) || (p_values == NULL)) {
+        return (uint8_t)HAL_ERROR;
+    }
+
+    while (offset < size) {
+        uint16_t chunk = (uint16_t)((size - offset) > VL53L5CX_I2C_CHUNK_SIZE ?
+                                     VL53L5CX_I2C_CHUNK_SIZE :
+                                     (size - offset));
+
+        hal_status = HAL_I2C_Mem_Read(&hi2c1,
+                                      p_platform->address,
+                                      (uint16_t)(RegisterAdress + offset),
+                                      I2C_MEMADD_SIZE_16BIT,
+                                      &p_values[offset],
+                                      chunk,
+                                      VL53L5CX_I2C_TIMEOUT_MS);
+
+        if (hal_status != HAL_OK) {
+            return vl53l5cx_hal_to_status(hal_status);
+        }
+
+        offset += chunk;
+    }
+
+    return (uint8_t)HAL_OK;
+}
+
+/// -------------------------------------------------------------------------- ///
+/// Optional sensor reset                                                      ///
+/// -------------------------------------------------------------------------- ///
+
+uint8_t VL53L5CX_Reset_Sensor(VL53L5CX_Platform *p_platform)
+{
+    (void)p_platform;
+
+    /// Power OFF (reset sequence) ///
+    //HAL_GPIO_WritePin(S1_I2C_RST_GPIO_Port, S1_I2C_RST_Pin, GPIO_PIN_SET);
+    //VL53L5CX_WaitMs(p_platform, 10);
+
+    //HAL_GPIO_WritePin(S1_I2C_RST_GPIO_Port, S1_I2C_RST_Pin, GPIO_PIN_RESET);
+    //VL53L5CX_WaitMs(p_platform, 10);
+
+    //HAL_GPIO_WritePin(S1_I2C_RST_GPIO_Port, S1_I2C_RST_Pin, GPIO_PIN_SET);
+    //VL53L5CX_WaitMs(p_platform, 100);
+
+
+    /// Power ON + wake LPN ///
+
+
+
+    /// Power OFF (reset sequence) ///
+    HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_RESET);
+    VL53L5CX_WaitMs(p_platform, 10);
+
+    /// Power ON + wake LPN ///
+    HAL_GPIO_WritePin(S1_PWREN_GPIO_Port, S1_PWREN_Pin, GPIO_PIN_SET);
+    VL53L5CX_WaitMs(p_platform, 100);
+
+
+    HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_RESET);
+    VL53L5CX_WaitMs(p_platform, 10);
+
+    HAL_GPIO_WritePin(S1_LPN_GPIO_Port, S1_LPN_Pin, GPIO_PIN_SET);
+    VL53L5CX_WaitMs(p_platform, 100);
+
+    HAL_Delay(100);
+    return (uint8_t)HAL_OK;
+}
+
+/// -------------------------------------------------------------------------- ///
+/// Buffer swap                                                                ///
+/// -------------------------------------------------------------------------- ///
+
+void VL53L5CX_SwapBuffer(
+        uint8_t *buffer,
+        uint16_t size)
+{
+    uint32_t i;
+    uint32_t tmp;
+
+    if (buffer == NULL) {
+        return;
+    }
+
+    for (i = 0; (i + 3U) < size; i += 4U) {
+        tmp = ((uint32_t)buffer[i] << 24)
+            | ((uint32_t)buffer[i + 1U] << 16)
+            | ((uint32_t)buffer[i + 2U] << 8)
+            | ((uint32_t)buffer[i + 3U]);
+
+        memcpy(&buffer[i], &tmp, 4);
+    }
+}
+
+/// -------------------------------------------------------------------------- ///
+/// Wait                                                                       ///
+/// -------------------------------------------------------------------------- ///
+
+uint8_t VL53L5CX_WaitMs(
+        VL53L5CX_Platform *p_platform,
+        uint32_t TimeMs)
+{
+    (void)p_platform;
+    HAL_Delay(TimeMs);
+    return (uint8_t)HAL_OK;
+}
+*/
