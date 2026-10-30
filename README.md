@@ -49,3 +49,10 @@ ce_pod_navi/
 ```
 
 The `.ioc` files contain the STM32CubeMX hardware configuration. The `Core` files contain the project-specific firmware logic, and `USB_Device/App/usbd_cdc_if.c` provides the USB CDC interface used by each firmware application.
+
+
+## License
+
+The original code developed for this project is licensed under the [BSD 3-Clause License](LICENSE.md).
+
+Third-party software components, including STMicroelectronics libraries and CMSIS, remain subject to their respective license terms. The corresponding license files are provided within their component directories.
