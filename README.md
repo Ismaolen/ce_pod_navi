@@ -2,6 +2,10 @@
 
 This project contains two STM32 firmware applications and Raspberry Pi data-capture scripts for synchronized in-place rotation and VL53L5CX Time-of-Flight (ToF) acquisition on the CE-POD platform. The motor firmware controls the three-motor drive and provides rotation and synchronization data, while the ToF firmware acquires sensor frames with angle information. The Raspberry Pi scripts receive the USB data streams and write binary capture files.
 
+<p align="center">
+  <img src="docs/media/ce_pod_navi_github_hq.gif" alt="CE-POD rotating in place between two reference objects" width="640">
+</p>
+
 ## Project parts
 
 - **`cepod-stm-motor`** — STM32G431 motor firmware. It controls the three motors using encoder feedback, performs repeated 360° in-place rotations, reads the battery voltage, generates synchronization and encoder-simulation outputs, and sends binary rotation/status data over USB CDC.
